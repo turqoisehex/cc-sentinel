@@ -35,17 +35,17 @@ Opus collects, deduplicates. For each decision: grep work product for evidence. 
 
 ### 4. Fidelity-audit gate
 
-**Gate authority:** `~/.claude/reference/spec-verification.md` Phases 0-5 (including Phase 4.5 field-consumption audit). Bracket codes: [D] declared-not-consumed, [F] silent-fallback, [M] missing-consumer, [I] incomplete-wiring, [T] test-only. Gate FAILs if `/perfect` Phase 2.5 outputs are missing OR if either output contains any unresolved [D]/[F]/[M]/[I]/[T] finding (each bracket code is a defect class — there is no severity scale within fidelity-audit findings; any [D]/[F]/[M]/[I]/[T] entry that is not yet resolved fails the gate). "Unresolved" means the field/wiring problem is still live in code — fix it (wire it, delete it, or add an SC entry reserving forward-schema use). Prose-only deferral in the audit body is not resolution. The /verify squad's separate HIGH/MEDIUM/LOW/INFO severity vocabulary does not apply here.
+**Gate authority:** `~/.claude/reference/spec-verification.md` Phases 0-5 (including Phase 4.5 field-consumption audit). Bracket codes: [D] declared-not-consumed, [F] silent-fallback, [M] missing-consumer, [I] incomplete-wiring, [T] test-only. Gate FAILs if the `/perfect` Phase 3 audit artifacts (assembled from the verify loop's fidelity role) are missing OR if either output lacks a first-line `VERDICT: PASS` (or `PASS (N/A)` for `field_consumption_audit`) OR contains any unresolved [D]/[F]/[M]/[I]/[T] or [DRIFT]/[MISSING]/[PARTIAL]/[EXTRA]/[UNTESTED] finding (each bracket code is a defect class — there is no severity scale within fidelity-audit findings; any such entry that is not yet resolved fails the gate). "Unresolved" means the field/wiring problem is still live in code — fix it (wire it, delete it, or add an SC entry reserving forward-schema use). Prose-only deferral in the audit body is not resolution. The /verify squad's separate HIGH/MEDIUM/LOW/INFO severity vocabulary does not apply here.
 
-Verify that `/perfect` Phase 2.5 ran. Check for both outputs:
+Verify that `/perfect` Phase 3 produced both audit artifacts (its "Audit artifacts" step):
 - `verification_findings/fidelity_audit[_chN].md`
 - `verification_findings/field_consumption_audit[_chN].md`
 
-Missing either → FAIL. Return to `/perfect` and run Phase 2.5 before continuing.
+Missing either → FAIL. Return to `/perfect` Phase 3 and finish the verify loop and the audit-artifact step before continuing.
 
-Read both files. Any unresolved [D]/[F]/[M]/[I]/[T] findings → FAIL. Return to `/perfect` — fix, re-run Phase 2.5, then resume `/5` from this step.
+Read both files. Any unresolved [D]/[F]/[M]/[I]/[T]/[DRIFT]/[MISSING]/[PARTIAL]/[EXTRA]/[UNTESTED] findings, or a missing or non-PASS VERDICT line → FAIL. Return to `/perfect` — fix, re-run the `/verify` loop (its fidelity role re-checks the item), rebuild the two artifacts, then resume `/5` from this step.
 
-Only proceed to Step 5 when both audits exist, both verdicts are PASS (or PASS (N/A) for `field_consumption_audit` when zero data-model fields were in scope this sprint), and no unresolved [D]/[F]/[M]/[I]/[T] findings remain (fidelity-audit findings have no INFO tier — every bracket-code entry must be resolved per the rules above). `PASS (N/A)` from `field_consumption_audit` is acceptable because the absence of declared fields means there is nothing to consume; it is not a softened PASS.
+Only proceed to Step 5 when both audits exist, both verdicts are PASS (or PASS (N/A) for `field_consumption_audit` when zero data-model fields were in scope this sprint), and no unresolved [D]/[F]/[M]/[I]/[T]/[DRIFT]/[MISSING]/[PARTIAL]/[EXTRA]/[UNTESTED] findings remain (fidelity-audit findings have no INFO tier — every bracket-code entry must be resolved per the rules above). `PASS (N/A)` from `field_consumption_audit` is acceptable because the absence of declared fields means there is nothing to consume; it is not a softened PASS.
 
 ### 4.5. Cross-channel gate failure (shared-tree full-suite gate)
 
@@ -111,9 +111,9 @@ Read `enabled-phases` from `.claude/reference/workflows-config.md` (key `enabled
 
 On the gate's `terminal`:
 - `CLEAN` → proceed to §9.5a, then Step 10.
-- `CAPPED` → list all parked items; apply the existing `/5` FAIL-handling (explicit deferral with SPRINT_CHECKLIST.md entry) fed by the `pending` list from the returned tuple.
+- `CAPPED` → list all parked items; apply the existing `/5` FAIL-handling (explicit deferral with an entry in your sprint tracking file) fed by the `pending` list from the returned tuple.
 - `ERROR → fallback` → the gate already bannered the reason; continue with the single-pass fallback below.
-- Any `FINDINGS` survivors → apply the existing `/5` FAIL-handling: fix each or obtain explicit user deferral approval with a SPRINT_CHECKLIST.md entry. Never proceed to Step 10 with unresolved survivors.
+- Any `FINDINGS` survivors → apply the existing `/5` FAIL-handling: fix each or obtain explicit user deferral approval with an entry in your sprint tracking file. Never proceed to Step 10 with unresolved survivors.
 
 The **pre-existing single-pass Step 9.5 audit** (CT completeness check below) IS the mandatory fallback (D2). It runs whenever the gate is skipped, errors, or config is OFF.
 
@@ -146,9 +146,9 @@ For every item in scope — task, acceptance criterion, sub-bullet, note, follow
 - Any item marked complete but with open sub-tasks
 - Any item that appears only in the middle of the file with no verdict
 - Any item marked "deferred" without EXPLICIT current-conversation permission from the user
-- Any TODO, FIXME, or follow-up note that was not converted to SPRINT_CHECKLIST.md / COMPREHENSIVE_IMPLEMENTATION_PLAN.md or resolved
+- Any TODO, FIXME, or follow-up note that was not converted to an entry in your sprint tracking files (checklist / implementation plan) or resolved
 
-**On FAIL:** List every problematic item verbatim with the line it appears on. Resolve each — fix the work or get explicit user approval to defer with a SPRINT_CHECKLIST.md entry — before proceeding. Do not batch-dismiss; each item requires individual resolution.
+**On FAIL:** List every problematic item verbatim with the line it appears on. Resolve each — fix the work or get explicit user approval to defer with an entry in your sprint tracking file — before proceeding. Do not batch-dismiss; each item requires individual resolution.
 
 **On PASS:** State "CT audit PASS — all N items verified complete" before moving to Step 10.
 

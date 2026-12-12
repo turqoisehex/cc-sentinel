@@ -45,20 +45,35 @@ Code is in service to user experience, not the other way around. Before /verify 
 - Mode interactions (does setting X affect feature Y? often the answer is "no, category error")
 - Equal-weight decision affordances (visual style biases the choice)
 
-**Output:** add an `## Experiential walkthrough` section to the spec containing every micro-decision surfaced, each as a one-line decision with rationale. The /verify squad in Step 2 then has these to check against. Do NOT proceed to Step 2 until the walkthrough is complete and the user has confirmed (or overridden) every micro-decision surfaced.
+**Output:** add an `## Experiential walkthrough` section to the spec containing every micro-decision surfaced, each as a one-line decision with rationale. The /verify squad in Step 2 then has these to check against.
+
+**Triage every micro-decision BEFORE surfacing to the user.** Two buckets:
+
+- **User-touchable** (experiential / editorial / feel / safety-affecting / invariant-touching): things the user can have a real opinion about — equal-weight buttons vs nudge, counter location/format, what fades to what, perceived duration honesty, voice tone, accessibility-felt parity, etc.
+- **Technical** (code patterns, navigation primitives, default platform UI-toolkit behaviors, opacity transition timings, lifecycle state semantics, accessibility-tree details, default keyboard/IME behaviors, default debounce values, etc.): things only an implementer can have an opinion about.
+
+User-touchable micro-decisions → surface for user confirmation/override. Block on user response.
+
+Technical micro-decisions → resolve via `/audit` (for invariant/spec/cross-file consistency questions) or `/grill` (for "where does this break / what haven't I checked" adversarial passes), via direct codebase investigation (read the actual file, grep the actual symbol, run the actual test), or via /verify findings (the squad will catch unresolved technical points). **NOT** user questions. Bake the resolved technical decisions into the spec; do NOT ask the user about them; **DO NOT make any assumptions**. "Verify during implementation," "TBD per widget," "if existing assets cover X else Y," "existing memory referenced this; verify later" — all of these are assumptions wearing a deferral mask, and they belong NOWHERE in a /2 spec. If the technical question is open at /2-spec time, RESOLVE it before /verify launches — investigate the codebase, read the cited file, grep the symbol, build the answer. The spec carries the answer; /3 executes the spec without surprises.
+
+Do NOT proceed to Step 2 until: (a) all user-touchable micro-decisions are confirmed or overridden by the user, AND (b) all technical micro-decisions have been resolved (via /audit / /grill / parent's own determination per the YAGNI / spec-precedent / project-rule chain).
+
+**UX primacy.** During walkthrough authoring AND when adopting any /grill or /audit recommendation, the end user's experience is the primary lens. A recommendation that optimizes a single axis (safety affordance, code elegance, defensive coverage) without checking the experiential moment is a half-finding — apply the imagine-the-real-user test before encoding. ("Imagine the user just hit exit and a single 'No' button appears alone before the rest of the screen — would that be bizarre?")
 
 **Anti-pattern to avoid:** the walkthrough is *not* a feature checklist. It is an *experience* check. Asking "is X handled?" is different from asking "what does the user feel at moment X?" The first is verification; the second is design.
 
+**Anti-pattern to avoid:** the walkthrough is *not* a technical-question forum. If you surface every code-level micro-decision (opacity values, navigation primitives, debounce numbers) to the user, you have failed the triage — those go through /audit and /grill.
+
 ### Step 2: Spec verification (MANDATORY before plan-writing)
 
-Run `/verify full` scoped to the spec/design doc produced in Step 1. Up to **10 rounds** (overrides default 5-round cap). Follow the `/verify` skill procedure exactly, using the squad prefix `[chN_]` for channel routing.
+Run `/verify on <the spec/design doc produced in Step 1>` (not `/verify full`, which means all changes since session start). The `/verify` skill sets the rounds (R1-R5 and its stop rule) and what happens when it ends in `VERIFICATION_BLOCKED`. Follow the `/verify` skill procedure exactly, using the squad prefix `[chN_]` for channel routing.
 
 - WORK_PRODUCT = spec file path(s).
 - SOURCE_SPEC = the primary source material or brainstorming decisions.
-- Run the full 5-agent squad (mechanical, adversarial, completeness, dependency, cold_reader).
+- Run the full `/verify` squad (6 roles: mechanical, adversarial, completeness, dependency, cold_reader, fidelity).
 - Fix all findings above INFO before launching the next round.
 - All agents PASS (or WARN with zero new fixes needed) → proceed to Step 3.
-- If round 10 ends with unresolved issues above INFO → write `VERIFICATION_BLOCKED` + remaining issues to CT and surface to user.
+- If `/verify` ends with `VERIFICATION_BLOCKED` → surface the remaining issues to the user.
 
 Why first: plan-writing is expensive (Sonnet dispatch, multi-phase decomposition, many file reads). Catching spec-level issues after the plan is written forces rewriting the plan. Spec-verify-first protects plan-writing work.
 
@@ -87,7 +102,7 @@ Annotate each task heading with its tag. Add summary table at top. MANDATORY —
 
 ### Step 3c: Consolidation pass (MANDATORY when ≥3 [SONNET] tasks)
 
-After tagging, re-group [SONNET] tasks into the minimum number of dispatches. Every Sonnet spawn costs ~25–40k tokens of bootstrap context (CLAUDE.md + shared CT + channel CT + spec + plan + initial file reads) before any productive work. Two dispatches that share >70% of their context reads are burning that bootstrap twice for no quality gain.
+After tagging, re-group [SONNET] tasks into the minimum number of dispatches. In measurements a general-purpose Sonnet spawn cost a median of ~54k tokens before its first tool call (1,690 runs: system prompt + tool schemas + CLAUDE.md/rules), and an agent type with a `tools:` allowlist such as `sonnet-implementer` about 15k. Shared CT + channel CT + spec + plan + initial file reads come on top, before any productive work. Two dispatches that share >70% of their context reads are burning that bootstrap twice for no quality gain.
 
 **Merge when ALL true:**
 - Tasks touch adjacent files in the same layer (e.g., all data-layer, all filter-chain, all test files).
@@ -107,9 +122,9 @@ After tagging, re-group [SONNET] tasks into the minimum number of dispatches. Ev
 
 | Dispatch | Merged plan-tasks | Files | Est. bootstrap | Est. working | Rationale |
 |----------|-------------------|-------|----------------|--------------|-----------|
-| D1 | Task 2 + Task 4 | 2 | ~30k | ~8k | Same data-layer surface, same edit pattern. |
-| D2 | Task 3 | 1 | ~30k | ~5k | UI filter — separate reviewer. |
-| D3 | Tasks 5 + 6 + 6b + 7 | 4 | ~35k | ~20k | All test files; shared harness imports. |
+| D1 | Task 2 + Task 4 | 2 | ~15k | ~8k | Same data-layer surface, same edit pattern. |
+| D2 | Task 3 | 1 | ~15k | ~5k | UI filter — separate reviewer. |
+| D3 | Tasks 5 + 6 + 6b + 7 | 4 | ~15k | ~20k | All test files; shared harness imports. |
 
 If a plan with ≥3 [SONNET] tasks has no merges, justify in one line why none qualify. "Reviewability" is a valid reason; "parallelism" is not.
 
@@ -139,26 +154,26 @@ Anti-lost-in-the-middle: write in segments of ~7 items, count structural element
    - Plan file path (the plan must also be written and committed)
    - All design decisions, key file paths, source paths, execution order
    - No references to "this conversation" or context only available here
-2. **Prompt:** `verification_findings/_pending_opus/chN/<descriptive-name>.md`. This is the trigger file the Opus listener picks up. Keep it short — just the command to execute (e.g., "Read `CURRENT_TASK_ch7.md` and execute `/3`."). The CT carries the detail.
+2. **Prompt:** `verification_findings/_pending_opus/chN/<descriptive-name>.md`. This is the trigger file the Opus listener picks up, so write it only in Step 9, after the plan is verified and the user has approved (a live listener starts executing as soon as it appears). Keep it short — just the command to execute (e.g., "Read `CURRENT_TASK_ch7.md` and execute `/3`."). The CT carries the detail.
 
-Both files required. CT without prompt = work prepared but never triggered. Announce readiness: "Channel N CT + prompt ready for pickup" and register in shared `CURRENT_TASK.md`'s Active Channels table.
+Both files required. CT without prompt = work prepared but never triggered. After Step 9 approval, announce readiness: "Channel N CT + prompt ready for pickup" and register in shared `CURRENT_TASK.md`'s Active Channels table.
 
 ### Step 6: Plan verification (MANDATORY before user approval)
 
-Run `/verify full` scoped to the implementation plan produced in Step 3 (and refined through Steps 3b–5). Up to **10 rounds**. Same protocol as Step 2.
+Run `/verify on <the implementation plan produced in Step 3 (and refined through Steps 3b–5)>`. Same protocol and rounds as Step 2.
 
 - WORK_PRODUCT = plan file path(s).
 - SOURCE_SPEC = the spec verified in Step 2.
-- Run the full 5-agent squad.
+- Run the full `/verify` squad (6 roles).
 - Fix all findings above INFO before launching the next round.
 - All agents PASS (or WARN with zero new fixes needed) → proceed to Step 7.
-- If round 10 ends with unresolved issues above INFO → write `VERIFICATION_BLOCKED` + remaining issues to CT and surface to user.
+- If `/verify` ends with `VERIFICATION_BLOCKED` → surface the remaining issues to the user.
 
 ### Step 7: External-tool prompt verification (situational — run only if applicable)
 
 If the spec or plan includes a prompt the user must paste into an EXTERNAL tool (e.g., a UI design tool, an image generator, a transcription model), the prompt is part of the deliverable surface and gets the same /verify rigor BEFORE the user pastes it.
 
-Run `/verify full` scoped to the prompt(s). Up to **10 rounds**. Same protocol as Step 2.
+Run `/verify on <the prompt file(s)>`. Same protocol and rounds as Step 2.
 
 - WORK_PRODUCT = prompt location (file + line range or dedicated prompt file).
 - SOURCE_SPEC = the verified spec (Step 2) + the verified plan (Step 6).
@@ -173,7 +188,7 @@ Always classify. Always generate. If Step 3b found zero [SONNET] tasks, state wh
 
 **Default mode:** Task specs are embedded directly in the /3 plan. No dispatch file or YAML frontmatter needed.
 
-**Duo mode:** Write dispatch-ready prompt to `verification_findings/_pending_sonnet/[chN/]sonnet_<feature>_<timestamp>.md` with YAML frontmatter.
+**Duo mode:** Write the dispatch-ready prompt with YAML frontmatter to `verification_findings/sonnet_<feature>_<timestamp>.md` (outside the watched `_pending_sonnet/` directory, so a live listener cannot start on it). Step 9 moves it to `verification_findings/_pending_sonnet/[chN/]` after the user approves.
 
 Use `type: implementation` for code tasks, `type: squad` for analysis (see `channel-routing.md` Dispatch Type Selection).
 
@@ -184,6 +199,7 @@ type: implementation
 tasks:
   - name: task-name
     signal_file: verification_findings/sonnet_task_done[_chN].md
+    files: [path/one.ext, path/two.ext]
 ---
 ```
 
@@ -194,6 +210,8 @@ Prompt body MUST include: task list with acceptance criteria, file paths, code p
 ### Step 9: Present for user approval
 
 Show plan (with classification table AND Step 3c dispatch plan including estimated-tokens column), Sonnet prompt, and — if Step 7 ran — the verified external-tool prompt + verification result. The dispatch plan makes the token cost of the proposed /3 run visible BEFORE spawning — the user can say "merge D1 and D2" or "this is fine" with a full picture. Announce `/2` complete.
+
+**On approval:** in Duo mode move the Sonnet prompt into `verification_findings/_pending_sonnet/[chN/]` (the listener picks it up from there); for a cross-channel dispatch write the `_pending_opus/chN/` prompt (Step 5).
 
 **If same-session execution:** Do NOT proceed to `/3` until user approves.
 

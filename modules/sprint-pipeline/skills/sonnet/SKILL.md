@@ -46,21 +46,22 @@ Read the prompt file.
 
 **Parse YAML frontmatter:**
 - `type`: commit-verification | squad | implementation
-- commit-verification/squad: `agents` [{name, output_path}], `diff_path`. Hash appears in prompt body text, not YAML.
-- implementation: `tasks` [{name, signal_file, files}]. Task details in prompt body, not YAML.
+- commit-verification: `agents` [{name, output_path}], `diff_path`. Hash appears in prompt body text, not YAML.
+- squad: `agents` [{name, output_path}]; no `diff_path` (agents read the work product named in the prompt body).
+- implementation: `tasks` [{name, signal_file, files}]. Task details in prompt body, not YAML; under `/3` the body also carries the result-FILE path, schema and injected `baselineRef` for each task.
 
-**Channel guard (channeled only):** Verify every `output_path`/`signal_file` contains `ch{N}`. If any fails: write error to every listed path, delete prompt, return to Wait.
+**Channel guard (channeled only):** Verify every `output_path`/`signal_file` has `ch{N}` as a whole path segment or whole token, not a prefix of a longer number (`ch1` must not match `ch10`; e.g. match `(^|[^A-Za-z0-9])ch{N}([^0-9]|$)`). If any fails: write the error ONLY to the listed paths that pass the guard, never to a rejected path; if none pass, write nothing. Delete the prompt, return to Wait.
 
 **Diff injection (commit-verification with diff_path):** If `diff_path` present and file exists:
 1. Read file content.
-2. Prepend to each agent: "The working-tree diff (produced by `git diff HEAD -- <files>`) is below. Analyze THIS diff only. Do NOT run git commands -- the git index is shared across channel sessions and must not be touched. Your ONLY evidence: (1) diff below, (2) files via Read tool. Do NOT write a HASH line in your output — channel_commit.sh stamps the real hash post-verdict."
-3. If `diff_path` set but file missing: write error to all `output_path`s, return to Wait.
+2. Prepend to each agent: "The diff of the files being committed (written by `channel_commit.sh` under its own lock as `git diff --cached`, new files included) is below. Analyze THIS diff only. Do NOT run git commands -- the git index is shared across channel sessions and must not be touched. Evidence: `commit-cold-reader` = the diff below only; `commit-adversarial` = the diff below plus files via Read tool. Do NOT write a HASH line in your output — channel_commit.sh stamps the real hash post-verdict."
+3. If `diff_path` set but file missing: write error to all `output_path`s, delete the prompt, return to Wait.
 
-If `diff_path` absent: write error ("commit-verification dispatch missing diff_path — running `git diff --cached` on the shared index is forbidden, see `.claude/reference/commit-protocol.md`") to all `output_path`s, delete the prompt, return to Wait. There is no fallback — callers must supply `diff_path`.
+If `type: commit-verification` and `diff_path` absent: write error ("commit-verification dispatch missing diff_path — running `git diff --cached` on the shared index is forbidden, see `.claude/reference/commit-protocol.md`") to all `output_path`s, delete the prompt, return to Wait. There is no fallback — callers must supply `diff_path`.
 
 **Spawn agents:**
-- **commit-verification/squad:** Agent count from YAML `agents` array. Spawn all in parallel.
-- **implementation:** One agent per task. See below.
+- **commit-verification/squad:** Agent count from YAML `agents` array. Spawn all in parallel, each as its agent type: squad roles `Agent(subagent_type: "verify-<role>")`, commit checks `Agent(subagent_type: "commit-adversarial")` / `"commit-cold-reader"`.
+- **implementation:** One `Agent(subagent_type: "sonnet-implementer")` per task. See below.
 
 All agents: `run_in_background: true`. Write to `<path>.tmp` first, then `mv -f` to final path (atomic). **Wait for all agents to complete before Cleanup.**
 
@@ -72,11 +73,11 @@ One agent per task -- each has full tool access (Edit, Write, Bash).
 |------|------|-----------|
 | `commit-verification` | Analyze working-tree diff from `diff_path` | Parallel agents (read-only) |
 | `squad` | Analyze work product vs spec | Parallel agents (read-only) |
-| `implementation` | Edit code, create files, test, commit | One agent per task (full tools) |
+| `implementation` | Edit code, create files, test (the Opus parent commits after verification) | One `sonnet-implementer` agent per task |
 
 ### Execution
 
-1. For each task, spawn agent (`run_in_background: true`): "Execute task. Write signal file when done. If task fails, write failure reason to signal file."
+1. For each task, spawn agent (`run_in_background: true`) with the task's prompt body verbatim. When the body names a structured result-FILE (`<taskId>.result.json`, its schema and an injected `baselineRef` -- the `/3` PRODUCE contract), the agent writes that result-FILE, echoing `baselineRef` verbatim, instead of a prose summary. Always add: "Write signal file when done. If task fails, write failure reason to signal file."
 2. **Independent tasks** (no shared files): parallel. **Dependent tasks** (shared files): sequential.
 3. Wait for all signal files before Cleanup.
 
@@ -96,7 +97,7 @@ Delete consumed prompt file. Delete `.active` signal: `rm -f verification_findin
 - Service, not peer. Process requests without evaluating.
 - Each prompt is self-contained. Zero context between cycles.
 - Malformed prompt -> write error to every listed path, continue.
-- Never spawn Opus agents. Subagents inherit your model.
+- Never spawn Opus agents. Subagents inherit your model unless their agent file pins one.
 - After compaction: re-read this file, check `_pending_sonnet/[chN/]` for unprocessed work, resume loop.
 - **Never write to CURRENT_TASK files.**
 - **Commit-active guard.** Before writing outside `verification_findings/`, check if `_pending_sonnet/[chN/].commit_active` exists. If target file is listed, skip write.

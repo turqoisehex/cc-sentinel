@@ -1,6 +1,6 @@
 ## Source-Spec-Code Fidelity Verification
 
-**Trigger:** `/perfect` (/4), Phase 2.5. Before claiming any screen, module, feature, or sprint is complete.
+**Trigger:** the `/verify` fidelity role (every verify round, including `/perfect` Phase 3) and the `/perfect` Phase 3 audit artifacts. Before claiming any screen, module, feature, or sprint is complete.
 
 Verifies that the code actually does what the SOURCE material specifies — not just that the code matches the spec, and not just that the tests pass. Catches three failure classes that pure spec↔code checking misses:
 

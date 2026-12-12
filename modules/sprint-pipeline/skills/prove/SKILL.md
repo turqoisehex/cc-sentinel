@@ -109,7 +109,7 @@ SELFTEST FAIL: ToolSearch select:Workflow returned no schema. Workflow tool unav
 
 **(b) Materialization succeeds:** The §5 gate (`.claude/reference/adversarial-loop.md` heading `## 4`) reaches launch WITHOUT taking any fallback branch. Any of the four fallback banners is a FAIL. A run that exits via ANY fallback is a selftest FAIL, never a caveated pass.
 
-`--selftest` runs BOTH a `/5`-mode assertion sub-block AND a `/4`-mode assertion sub-block in ONE invocation — each keyed to its active finderSet declaration. No mode flag required.
+`--selftest` runs a `/5`-mode assertion sub-block AND a `/3`-mode assertion sub-block in ONE invocation — each keyed to its active finderSet declaration. No mode flag required.
 
 #### `/5`-mode sub-block (9 lenses, deterministic `{6,8,9}`, 3 receipts)
 
@@ -134,47 +134,7 @@ Stale-receipt rejection: `{6, 8, 9}` set — run one round, mutate scope (H1→H
 
 Generalized invalidation path: assert `## 6.3`/`## 6.4` invalidates EXACTLY the active finderSet's declared deterministic lanes (not hardcoded `{6,8,9}`).
 
-#### `/4`-mode sub-block (7 lenses, deterministic `{6}`, 1 receipt)
-
-Use the `/4` finderSet (`## 3b`) with a synthetic fixture scope (one fabricated touched TYPE with known field stubs — same bypass as the standalone --selftest scope, explicitly exempt from MD-15 no-CT pre-flight).
-
-**(i) BANNER assertion:** the `/4` banner-string emits `7 lenses`:
-```bash
-# Assert banner shows "7 lenses" not "9 lenses"
-# (Run engine with /4 finderSet active; read banner from stdout)
-# Expected: PROVE-GATE: engine path (7 lenses, K=2, max 5)
-```
-Failure: banner shows "9 lenses" = residual hardcoded constant.
-
-**(ii) JOURNAL-LIVENESS assertion (separate from banner):**
-- `llmFanOutAgentIds[]` count = 6 (lanes 1,2,3,4,5,7)
-- `deterministicReceiptIds[]` count = 1 (lane 6 only)
-
-**(iii) `## 3b` existence + 7 lenses named in `## 3b`:**
-```bash
-grep "## 3b" ~/.claude/reference/adversarial-loop.md
-# Expected: 1 match (the section heading)
-
-# Scope Lens count check to ## 3b section only (grep -c "Lens [1-7]" over the full file
-# would already pass from the /5 finderSet's Lens 1-9 headings)
-awk '/^## 3b\./{found=1} found && /^## [^3]/{exit} found{print}' \
-  ~/.claude/reference/adversarial-loop.md | grep -c "Lens [1-7]"
-# Expected: 7 (exactly 7 lens headings in ## 3b)
-```
-
-**(iv) Generalized liveness resolves for BOTH finderSets:**
-- `/5`: 6 agent-ids + 3 receipts (from `/5`-mode sub-block above)
-- `/4`: 6 agent-ids + 1 receipt (from the `/4`-mode sub-block)
-- `/3`: 3 agent-ids + 2 receipts (from the `/3`-mode sub-block below)
-
-**(v) Stale-receipt rejection for 1-element deterministic set `{6}`:**
-Run one round with `/4` finderSet active. Mutate scope (H1→H2). Assert: lane-6 receipt REJECTED, lane 6 re-runs, `dryStreak` NOT incremented.
-Failure: 1-element set treated differently from 3-element set = partial generalization bug.
-
-**(vi) Generalized `## 6.3`/`## 6.4` for 1-element set:**
-Assert the invalidation path fires for `{6}` (the active finderSet's deterministic lanes), NOT for hardcoded `{6,8,9}`. A partial generalization that left `{6,8,9}` in the invalidation path MUST FAIL this guard.
-
-**(vii) FILE-TEXT GREP — `## 2` fan-out-cap prose:**
+**FILE-TEXT GREP — `## 2` fan-out-cap prose:**
 ```bash
 grep "≤ the active finderSet" ~/.claude/reference/adversarial-loop.md
 # Expected: 1+ match in ## 2 region
@@ -183,7 +143,7 @@ grep "≤9 lenses" ~/.claude/reference/adversarial-loop.md
 # Expected: 0 matches
 ```
 
-**(viii) FILE-TEXT GREP — `## 2.2` jsonl `"lensCount"`:**
+**FILE-TEXT GREP — `## 2.2` jsonl `"lensCount"`:**
 ```bash
 grep '"lensCount": <active' ~/.claude/reference/adversarial-loop.md
 # Expected: 1 match (the generalized form)
@@ -192,7 +152,7 @@ grep '"lensCount": 9' ~/.claude/reference/adversarial-loop.md
 # Expected: 0 matches
 ```
 
-**(ix) FILE-TEXT GREP — `## 2.2` liveness prose paragraph:**
+**FILE-TEXT GREP — `## 2.2` liveness prose paragraph:**
 ```bash
 grep "all lenses in the active finderSet accounted-for" ~/.claude/reference/adversarial-loop.md
 # Expected: 1+ match in ## 2.2 region
@@ -200,7 +160,7 @@ grep "all lenses in the active finderSet accounted-for" ~/.claude/reference/adve
 grep -E "all-9.*lensStatus|all 9 lenses accounted" ~/.claude/reference/adversarial-loop.md
 # Expected: 0 matches outside ## 3 (the /5 finderSet section itself)
 ```
-Catches a builder who fixes `## 1.2` liveness prose and the `## 2.2` jsonl block but leaves the standalone `## 2.2` liveness paragraph hardcoded.
+Together these three catch a builder who fixes the `## 1.2` liveness prose but leaves the `## 2` fan-out cap, the `## 2.2` jsonl block or the standalone `## 2.2` liveness paragraph hardcoded to 9.
 
 #### `/3`-mode sub-block (5 lenses, deterministic `{4,5}`, 2 receipts)
 
@@ -256,7 +216,7 @@ Implement this as a checkable fixture step: the synthetic task writes a single k
 
 This proves the strictly-execution discipline: a `/2`-incompleteness halts-and-returns rather than being conservative-defaulted or parked for `/3`-end approval. A builder who lets `/3` take a default and continue (the removed pre-RQ-3 behavior) fails this.
 
-**(x) `/5`/`/4`-regression guard:** re-run the existing `/5`-mode (9 lenses, 6 agent-ids + 3 receipts) and `/4`-mode (7 lenses, 6 agent-ids + 1 receipt) blocks — adding the `/3` finderSet must not perturb them (each per-mode block remains independently executable; the global PASS contract now spans THREE modes — `/5`, `/4`, `/3`).
+**(x) `/5`-regression guard:** re-run the existing `/5`-mode (9 lenses, 6 agent-ids + 3 receipts) block — adding the `/3` finderSet must not perturb it (each per-mode block remains independently executable; the global PASS contract spans TWO modes — `/5` and `/3`).
 
 **(c) Real LLM fan-out executes:** At least one round of real LLM fan-out executes with the expected lens agents reporting. A no-op, a mock, or a zero-agent round is a FAIL.
 
@@ -311,4 +271,4 @@ These assertions run as part of `--selftest` and point at the relevant proc-doc 
 
 ### Runtime selftest gate
 
-The in-harness `--selftest` RUN is the Task 7 Step 7.6 acceptance gate. The `/5`-mode sub-block runs under the already-enabled `/5` finderSet; the `/4`-mode sub-block runs once the operator adds `"/4"` to the live `enabled-phases` (the deliberate spend-gated activation step); the **`/3`-mode sub-block** runs via the **self-contained temp-enable → run → verified-revert** mechanism (it does NOT require the operator to first add `"/3"` to the live `enabled-phases` — it self-enables `/3` for the run and reverts before any commit, the revert verified). **The `/3`-mode sub-block IS part of the acceptance gate: it is the `/3` enable-gate** — `/3` MUST NOT be added to the live `enabled-phases` until this `/3`-mode block PASSES (the HARD-BLOCK enable gate). All three per-mode sub-blocks run in ONE `--selftest` invocation; the global PASS contract spans `/5`, `/4`, AND `/3`.
+The in-harness `--selftest` RUN is the Task 7 Step 7.6 acceptance gate. The `/5`-mode sub-block runs under the already-enabled `/5` finderSet; the **`/3`-mode sub-block** runs via the **self-contained temp-enable → run → verified-revert** mechanism (it does NOT require the operator to first add `"/3"` to the live `enabled-phases` — it self-enables `/3` for the run and reverts before any commit, the revert verified). **The `/3`-mode sub-block IS part of the acceptance gate: it is the `/3` enable-gate** — `/3` MUST NOT be added to the live `enabled-phases` until this `/3`-mode block PASSES (the HARD-BLOCK enable gate). Both per-mode sub-blocks run in ONE `--selftest` invocation; the global PASS contract spans `/5` AND `/3`.

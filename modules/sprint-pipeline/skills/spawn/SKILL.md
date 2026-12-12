@@ -23,6 +23,8 @@ If `$ARGUMENTS` is empty, run `--check` to show environment status. If spawn.jso
 | `sonnet N` | N Sonnet | Specialized | For high-volume Sonnet-only workloads. |
 | `duo N` | N Sonnet + N Opus | Legacy/specialized | Persistent listeners via file-based IPC. Use when Sonnet sessions need their own persistent context. |
 
+**Numbering limitation:** `N` launches sessions 1..N — spawn cannot target an arbitrary channel number (e.g. launching only "opus 21" requires launching 1-20 too). To add a single session at a specific channel, launch it manually (`$env:SENTINEL_CHANNEL=<N>; claude --model opus` then `/opus <N>`).
+
 ## Cross-Platform Support
 
 | Platform | Terminal | Keystroke Injection |

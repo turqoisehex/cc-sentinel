@@ -25,9 +25,11 @@ Exception: if `scripts/channel_commit.sh` does not exist in the repo (Core-only 
 ```text
 1. Finish edits. Working tree has your changes.
 2. Compute the verifier input (index-independent):
-     git diff HEAD -- <files> > verification_findings/staged_diff_chN.diff
-   (Use `staged_diff.diff` without suffix for unchanneled sessions.)
-3. Spawn commit-adversarial + commit-cold-reader subagents in parallel.
+     { git diff HEAD -- <files>; git ls-files --others --exclude-standard -z -- <files> | while IFS= read -r -d '' f; do git diff --no-index -- /dev/null "$f"; done; } > verification_findings/staged_diff_chN.diff
+   (Use `staged_diff.diff` without suffix for unchanneled sessions. `git diff HEAD`
+   omits untracked new files, so the loop appends each one as an all-added diff
+   without staging it.)
+3. Spawn commit-adversarial + commit-cold-reader in parallel via Agent(subagent_type: "commit-adversarial") and Agent(subagent_type: "commit-cold-reader").
    Pass BOTH of these to each agent in its prompt:
      - diff_path:   verification_findings/staged_diff_chN.diff
      - output_path: verification_findings/commit_check_chN.md       (adversarial)
@@ -84,7 +86,7 @@ Exception: if `scripts/channel_commit.sh` does not exist in the repo (Core-only 
 
 ## Commit-pair as R1 stop-hook evidence
 
-After a successful commit via `channel_commit.sh`, the pair files (`commit_check[_chN].md` + `commit_cold_read[_chN].md`) persist in `verification_findings/`. The stop hook (`stop-task-check.sh`) reads these as lightweight R1 evidence: both must have `VERDICT: PASS|WARN` and mtime within `SENTINEL_COMMIT_RECENCY_SEC` (default 900s). This lets sessions that commit via `channel_commit.sh` satisfy the verification gate without a full 5-agent squad.
+After a successful commit via `channel_commit.sh`, the pair files (`commit_check[_chN].md` + `commit_cold_read[_chN].md`) persist in `verification_findings/`. The stop hook (`stop-task-check.sh`) reads these as lightweight R1 evidence: both must have `VERDICT: PASS|WARN` and mtime within `SENTINEL_COMMIT_RECENCY_SEC` (default 900s). This lets sessions that commit via `channel_commit.sh` satisfy the verification gate without a full `/verify` squad.
 
 See § Channel resolution at Stop time for how the stop hook identifies which channel's pair files to read.
 
@@ -104,7 +106,7 @@ If the file already has a `HASH:` line, it's overwritten. If not, a new `HASH:` 
 
 Any hash you compute by hand will be overwritten or ignored. If the index was polluted when you computed it, the hash is meaningless. Don't compute it.
 
-## Failure mode example (2026-04-14 incident)
+## Failure mode example
 
 Session ch0 was committing one test file during `/perfect` Phase 3. Session ch2 had independently staged four unrelated files (`CURRENT_TASK_ch2.md`, `MANUAL_TEST_QUEUE.md`, `SPRINT_CHECKLIST.md`, `decisions_ch2_feature.md`) for its own upcoming commit.
 
@@ -114,7 +116,7 @@ Net: the script would have worked correctly on the first call if ch0 had written
 
 ## Commit mechanics — shared-file and cross-session safety
 
-- **`--skip-squad` is WIP-only** and requires stub `VERDICT: PASS` files to exist — the script still checks local-verify files even when `--skip-squad` is passed. Never use it as a way to skip adversarial review on real deliverables.
+- **`--skip-squad` is WIP-only.** With `--local-verify` the script skips result validation, so no verdict files are needed; without `--local-verify` the listener path still validates the verdict files (they must exist and carry `VERDICT: PASS|WARN`). Never use it as a way to skip adversarial review on real deliverables.
 - **`--governance` flag** is for `/mistake` + `/prune-rules` governance commits only.
 - **Before editing a shared file:** `git log --oneline -1 -- <file>` to check whether another session has committed to it since your session opened.
 - **Between squad dispatch and commit:** make no unrelated commits. The squad reads the working tree at dispatch time; a stale commit between dispatch and the `channel_commit.sh` call means the agents reviewed code that did not reach git.
@@ -123,7 +125,7 @@ Net: the script would have worked correctly on the first call if ch0 had written
 ## Stage-specific notes
 
 - **/build (stage 3):** commits at task-group / phase boundaries per the skill's batching rules. Follow this protocol exactly.
-- **/perfect (stage 4):** commits grill-round fixes in a single batch before Phase 3. Follow this protocol.
+- **/perfect (stage 4):** does not commit; grill-round fixes ship in /finalize's sprint-close commit. Follow this protocol there.
 - **/finalize (stage 5):** commits sprint-close artifacts (including `--skip-squad` wip commits for pre-verification stashing). Follow this protocol for file discovery (`git diff HEAD -- <files>`); the `--skip-squad` flag bypasses verifier spawning but does NOT permit `git add`.
 - **/cleanup:** commits end-of-session housekeeping. Follow this protocol when `scripts/channel_commit.sh` exists; fall back to raw `git add` only when the enforcement module is NOT installed (Core-only cc-sentinel). The fallback is gated on the script's absence — never on inconvenience.
 - **/audit (stage 1), /design (stage 2):** rarely commit. If they do, follow this protocol.
