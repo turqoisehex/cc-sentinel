@@ -91,6 +91,44 @@ else
   no "postfix-scan missing model_reasoning_effort=\"high\" in args (captured args: $(tr '\n' ' ' < "$CX_ARGS" 2>/dev/null))"
 fi
 
+# ===================== LOCK-1: streak lock under a non-exclusive mkdir =====================
+# uutils mkdir (the default coreutils on Ubuntu 25.10 and later) can report success to
+# two concurrent callers. The streak lock must stay held when mkdir says yes: a PATH
+# shim mkdir exits 0 whenever the directory exists, a live holder (this test's PID)
+# owns the lockdir, and the scan must give up after its retries instead of taking it.
+# Slow by design: the scan retries for 31 s before it warns.
+echo "Test LOCK-1: streak lock stays held when mkdir reports success on an existing dir"
+bash "$POSTFIX" "$SPEC" "$PFOUT" >"$TMP/l0.log" 2>&1 || true
+STREAK_FILE_FOUND="$(ls "$HOME"/.claude/state/codex_postfix_streak_*.txt 2>/dev/null | head -1)"
+if [[ -z "$STREAK_FILE_FOUND" ]]; then
+  no "streak file not created by a streak-enabled run: $(tail -2 "$TMP/l0.log")"
+else
+  HELD="${STREAK_FILE_FOUND}.lockdir"
+  mkdir -p "$HELD"; echo $$ > "$HELD/pid"
+  mkdir -p "$TMP/shim"
+  REAL_MKDIR="$(command -v mkdir)"
+  cat > "$TMP/shim/mkdir" <<SHIM
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in -*) ;; *) [[ -d "\$a" ]] && exit 0 ;; esac
+done
+exec "$REAL_MKDIR" "\$@"
+SHIM
+  chmod +x "$TMP/shim/mkdir"
+  PATH="$TMP/shim:$PATH" bash "$POSTFIX" "$SPEC" "$PFOUT" >"$TMP/l1.log" 2>&1 || true
+  if grep -q "could not be acquired" "$TMP/l1.log"; then
+    ok "held streak lock not taken when mkdir reports success (scan warned and skipped the write)"
+  else
+    no "scan took a held streak lock because mkdir reported success: $(tail -2 "$TMP/l1.log")"
+  fi
+  if [[ "$(cat "$HELD/pid" 2>/dev/null)" == "$$" ]]; then
+    ok "holder's pid file left untouched"
+  else
+    no "holder's pid file was overwritten or removed"
+  fi
+  rm -rf "$HELD"
+fi
+
 echo ""
 echo "RESULTS: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]] && echo "All codex-script tests passed." || exit 1

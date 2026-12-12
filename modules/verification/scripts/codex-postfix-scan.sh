@@ -69,6 +69,14 @@ fi
 NO_STREAK=0
 _NO_STREAK_FROM_FLAG=0
 LOCKDIR=""
+# Streak-lock ownership is the exclusive create of $LOCKDIR/pid (noclobber opens
+# it with O_EXCL), never the mkdir: uutils mkdir (the default coreutils on Ubuntu
+# 25.10 and later) can report success to two concurrent callers. Plain mkdir
+# (no -p) so a missing state directory still fails.
+_scan_try_lock() {
+  mkdir "$LOCKDIR" 2>/dev/null || [ -d "$LOCKDIR" ] || return 1
+  ( set -C; echo $$ > "$LOCKDIR/pid" ) 2>/dev/null
+}
 # Robust flag parser. Supports flags in any order before positional args
 # and detects unknown flags rather than silently treating them as the spec path.
 # Loop terminates as soon as a non-flag arg appears or `--` is seen.
@@ -346,7 +354,7 @@ streak_reset_and_exit() {  # arg1 = exit code (0 = CLEAN, 1 = ARTIFACTS_FOUND)
     mv "$OUTPUT_TMP" "$OUTPUT_PATH"
   fi
   if [ "$NO_STREAK" = "0" ]; then
-    # A4 lockdir guard. Mirror the increment path's mkdir-based lock so a CLEAN /
+    # A4 lockdir guard. Mirror the increment path's lock (_scan_try_lock) so a CLEAN /
     # ARTIFACTS_FOUND result is unlikely to race with a concurrent transient that is
     # incrementing the same streak file. The streak-file write below is GATED on
     # LOCK_HELD=1: if all 31 lock attempts fail and LOCK_HELD stays 0, the write is
@@ -364,8 +372,7 @@ streak_reset_and_exit() {  # arg1 = exit code (0 = CLEAN, 1 = ARTIFACTS_FOUND)
     # genuine 11–30s holder.
     LOCK_RETRY_I=0
     while [ "$LOCK_RETRY_I" -lt 31 ]; do
-      if mkdir "$LOCKDIR" 2>/dev/null; then
-        echo $$ > "$LOCKDIR/pid" 2>/dev/null || :
+      if _scan_try_lock; then
         LOCK_HELD=1
         LOCKDIR_OWNED="$LOCKDIR"  # Trap rmdirs only when we held the lock.
         break
@@ -386,17 +393,16 @@ streak_reset_and_exit() {  # arg1 = exit code (0 = CLEAN, 1 = ARTIFACTS_FOUND)
               : # holder still alive, skip steal
             else
               rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null || :
-              # Atomic-steal-and-acquire: immediately re-attempt mkdir in the same
-              # iteration. The prior shape (rmdir then sleep then retry-mkdir) left
-              # a window where a peer could mkdir between our rmdir and the next
-              # iteration's mkdir; if our rmdir had stolen a freshly-acquired-but-not-
-              # yet-pid-written peer (TOCTOU between LOCK_AGE_RECHECK and rmdir),
-              # two writers could enter the critical section. Doing mkdir here makes
+              # Atomic-steal-and-acquire: immediately re-attempt the lock in the same
+              # iteration. The prior shape (rmdir then sleep then retry) left
+              # a window where a peer could acquire between our rmdir and the next
+              # iteration's attempt; if our rmdir had stolen a freshly-acquired
+              # peer (TOCTOU between LOCK_AGE_RECHECK and rmdir),
+              # two writers could enter the critical section. Acquiring here makes
               # steal+acquire atomic from our side: either we hold the lock, or
               # another peer raced in (and we yield via sleep+retry without having
               # touched their lockdir).
-              if mkdir "$LOCKDIR" 2>/dev/null; then
-                echo $$ > "$LOCKDIR/pid" 2>/dev/null || :
+              if _scan_try_lock; then
                 LOCK_HELD=1
                 LOCKDIR_OWNED="$LOCKDIR"
                 break
@@ -439,12 +445,13 @@ streak_increment_and_exit() {  # increments streak; exit 2 on first transient, e
     # transient outcomes against its own retry/majority budget.
     exit 2
   fi
-  # Concurrent-invocation guard: mkdir-based lock instead of flock. `mkdir` is
-  # atomic on every POSIX filesystem AND on NTFS via Git Bash on Windows —
-  # flock(1)'s behavior on NTFS through Git Bash is unreliable (advisory-only,
-  # sometimes a no-op), which left the read-modify-write window racing on
-  # Windows runners. mkdir succeeds for the FIRST caller and fails for every
-  # concurrent caller until the directory is removed. We retry briefly then
+  # Concurrent-invocation guard: a lock directory whose owner is the exclusive
+  # create of its pid file (_scan_try_lock), instead of flock. flock(1)'s
+  # behavior on NTFS through Git Bash is unreliable (advisory-only, sometimes a
+  # no-op), which left the read-modify-write window racing on Windows runners;
+  # mkdir alone is not exclusive under uutils coreutils. The pid create succeeds
+  # for the FIRST caller and fails for every concurrent caller until the pid
+  # file and directory are removed. We retry briefly then
   # proceed best-effort if a stale lockdir is detected (>30s old). The streak
   # read-modify-write below is GATED on LOCK_HELD — if all retry attempts fail,
   # we skip the persistence step rather than risk concurrent-write corruption
@@ -457,8 +464,7 @@ streak_increment_and_exit() {  # increments streak; exit 2 on first transient, e
   # threshold by 1s. Symmetric with streak_reset_and_exit.
   LOCK_RETRY_I=0
   while [ "$LOCK_RETRY_I" -lt 31 ]; do
-    if mkdir "$LOCKDIR" 2>/dev/null; then
-      echo $$ > "$LOCKDIR/pid" 2>/dev/null || :
+    if _scan_try_lock; then
       LOCK_HELD=1
       LOCKDIR_OWNED="$LOCKDIR"  # Trap rmdirs only when we held the lock.
       break
@@ -482,15 +488,14 @@ streak_increment_and_exit() {  # increments streak; exit 2 on first transient, e
             : # holder still alive, skip steal
           else
             rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null || :
-            # Atomic-steal-and-acquire: immediately re-attempt mkdir in the same
+            # Atomic-steal-and-acquire: immediately re-attempt the lock in the same
             # iteration. Symmetric with streak_reset_and_exit's path; closes the
             # TOCTOU window between LOCK_AGE_RECHECK and rmdir where a peer could
             # acquire and get their lockdir nuked, then both writers enter the
-            # critical section. mkdir here makes steal+acquire atomic from our
+            # critical section. Acquiring here makes steal+acquire atomic from our
             # side: either we hold the lock, or another peer raced in (and we
             # yield via sleep+retry without having touched their lockdir).
-            if mkdir "$LOCKDIR" 2>/dev/null; then
-              echo $$ > "$LOCKDIR/pid" 2>/dev/null || :
+            if _scan_try_lock; then
               LOCK_HELD=1
               LOCKDIR_OWNED="$LOCKDIR"
               break
@@ -723,7 +728,7 @@ TMP_STDERR="$(mktemp "${TMPDIR:-/tmp}/codex-postfix-stderr.XXXXXX")"
 # failure). Safe-deref `${OUTPUT_TMP:-}` so the trap fires cleanly even before
 # OUTPUT_TMP exists; `rm -f` ignores empty / missing arguments.
 # Trap also fires on SIGINT / SIGTERM / SIGHUP so explicit-kill paths run cleanup.
-# LOCKDIR_OWNED is set only after a successful `mkdir` (see streak helpers); the
+# LOCKDIR_OWNED is set only after a successful _scan_try_lock (see streak helpers); the
 # trap rmdirs only when this process actually held the lock — preventing a
 # concurrent peer's freshly-acquired lockdir from being removed by our exit.
 trap 'rm -f "${TMP_PROMPT:-}" "${TMP_STDERR:-}" "${OUTPUT_TMP:-}"; [ -n "${LOCKDIR_OWNED:-}" ] && { rm -f "${LOCKDIR_OWNED}/pid" 2>/dev/null; rmdir "${LOCKDIR_OWNED}" 2>/dev/null; } || :' EXIT INT TERM HUP

@@ -103,21 +103,63 @@ _cleanup_exit() {
   rm -f "$COMMIT_ACTIVE_FILE" 2>/dev/null
   # Only remove lock if we own it (another session may hold it)
   if [[ -f "$LOCK_DIR/pid" ]] && [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" == "$$" ]]; then
-    rm -rf "$LOCK_DIR" 2>/dev/null
+    _remove_lock_dir
   fi
 }
 trap _cleanup_exit EXIT
 
 # --- Lock functions ---
+# Ownership is the exclusive create of $LOCK_DIR/pid (bash noclobber opens it
+# with O_EXCL), never the mkdir: uutils mkdir (the default coreutils on Ubuntu
+# 25.10 and later) can report success to two concurrent callers, which let two
+# channels into the critical section at once. Plain mkdir (no -p) so a missing
+# .git still fails instead of creating one.
+_try_lock() {
+  mkdir "$LOCK_DIR" 2>/dev/null || [[ -d "$LOCK_DIR" ]] || return 1
+  ( set -C; echo "$$" > "$LOCK_DIR/pid" ) 2>/dev/null
+}
+
+# pid goes last: until it is gone no other session can take the lock, so a
+# holder releasing its own lock never deletes a new holder's files. rmdir fails
+# harmlessly if a new holder has already created its pid inside the directory.
+_remove_lock_dir() {
+  rm -f "$LOCK_DIR/time" "$LOCK_DIR/channel" 2>/dev/null
+  rm -f "$LOCK_DIR/pid" 2>/dev/null
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+
+# Lock age source: the time file; when it is missing or empty (the holder died
+# between creating pid and writing time, or partway through a release), the pid
+# file's mtime, so such a lock still goes stale instead of wedging every waiter.
+_lock_time() {
+  local t
+  t=$(cat "$LOCK_DIR/time" 2>/dev/null || true)
+  if [[ ! "$t" =~ ^[0-9]+$ ]]; then
+    t=$(stat -c %Y "$LOCK_DIR/pid" 2>/dev/null || stat -f %m "$LOCK_DIR/pid" 2>/dev/null || echo 0)
+  fi
+  echo "${t:-0}"
+}
+
 acquire_lock() {
   local max_wait=180 stale_threshold=120 waited=0
-  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
-    local lock_time now
-    lock_time=$(cat "$LOCK_DIR/time" 2>/dev/null || echo 0)
+  while ! _try_lock; do
+    local lock_time now holder
+    holder=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    lock_time=$(_lock_time)
     now=$(date +%s)
     if (( lock_time > 0 && now - lock_time > stale_threshold )); then
-      echo "Removing stale commit lock (age: $((now - lock_time))s)" >&2
-      rm -rf "$LOCK_DIR"
+      # Re-read just before removing: a session that took the lock since the
+      # first read has a new pid and a fresh time, so it is left alone. This
+      # narrows, but cannot close, the window in which two waiters both judge
+      # the same dead holder stale and the slower one removes the faster one's
+      # new lock.
+      lock_time=$(_lock_time)
+      now=$(date +%s)
+      if [[ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" == "$holder" ]] \
+        && (( lock_time > 0 && now - lock_time > stale_threshold )); then
+        echo "Removing stale commit lock (age: $((now - lock_time))s)" >&2
+        _remove_lock_dir
+      fi
       continue
     fi
     sleep 1
@@ -128,11 +170,10 @@ acquire_lock() {
     fi
   done
   date +%s > "$LOCK_DIR/time"
-  echo "$$" > "$LOCK_DIR/pid"
   echo "${CHANNEL:-unchanneled}" > "$LOCK_DIR/channel"
 }
 
-release_lock() { rm -rf "$LOCK_DIR" 2>/dev/null; }
+release_lock() { _remove_lock_dir; }
 
 # --- Phase 1: Stage + Hash ---
 phase1_stage_and_hash() {

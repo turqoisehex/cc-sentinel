@@ -12,10 +12,10 @@
 # Instead, the test drives the REAL lock mechanism deterministically:
 #   1. The test manually pre-creates .git/commit.lock with FRESH holder files
 #      (time/pid/channel) to simulate a held lock, defeating stale-detection.
-#   2. channel 7 is launched in background — it loops on mkdir(.git/commit.lock)
-#      and WAITS (real lock contention path exercised).
+#   2. channel 7 is launched in background — it loops on the exclusive create of
+#      .git/commit.lock/pid and WAITS (real lock contention path exercised).
 #   3. Contention is asserted: PID7 still alive + no new commit yet.
-#   4. Lock released with rm -rf (matching channel_commit.sh's own release_lock).
+#   4. The simulated holder's lock is removed with rm -rf (the test owns it).
 #   5. ch7 then acquires, stages, and commits.
 #
 # This is a sequential regression guard that locks the exact wait-loop behavior,
@@ -187,7 +187,7 @@ create_heartbeat "verification_findings/_pending_sonnet/ch7"
 COMMITS_BEFORE=$(git log --oneline | wc -l | tr -d ' ')
 
 # Step 1: Manually create the lock dir with FRESH holder files (defeating stale-detection).
-# REQUIRED: without a fresh time, stale-detection (~120s threshold) would rm -rf the dir
+# REQUIRED: without a fresh time, stale-detection (~120s threshold) would remove the lock
 # and ch7 would acquire immediately — no contention.
 LOCK_DIR=".git/commit.lock"
 mkdir -p "$LOCK_DIR"
@@ -195,8 +195,9 @@ date +%s > "$LOCK_DIR/time"          # FRESH timestamp (0s old — well below 12
 echo "99999" > "$LOCK_DIR/pid"       # fake holder PID (not a real process)
 echo "simulated-holder" > "$LOCK_DIR/channel"
 
-# Step 2: Launch ch7 in the background. It will loop on mkdir .git/commit.lock (fails —
-# dir exists) + sleep 1, i.e. it WAITS. --skip-squad avoids the squad step.
+# Step 2: Launch ch7 in the background. It loops on the exclusive create of
+# .git/commit.lock/pid (fails — the holder's pid exists) + sleep 1, i.e. it WAITS.
+# --skip-squad avoids the squad step.
 {
   bash "$REPO/scripts_mock/channel_commit.sh" \
     --channel 7 \
@@ -233,8 +234,8 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-# Step 4: Release the lock with rm -rf (matching channel_commit.sh's release_lock function).
-# NOT rmdir — the dir contains holder files (time/pid/channel).
+# Step 4: Release the simulated holder's lock with rm -rf (the test owns it, so no
+# ordered release is needed). NOT rmdir — the dir contains holder files (time/pid/channel).
 rm -rf "$LOCK_DIR"
 
 # Step 5: Wait for ch7 to complete (it acquires lock, stages, and commits).
@@ -576,6 +577,93 @@ else
 
   teardown_repo
 fi
+
+# --- Test C4: Held lock still blocks when mkdir reports success on an existing dir ---
+#
+# uutils mkdir (the default coreutils on Ubuntu 25.10 and later) can report
+# success to two concurrent callers. A lock whose ownership is the mkdir lets
+# both into the critical section (that is how C3 failed on ubuntu-26.04 CI). This
+# test makes the race deterministic: a PATH shim mkdir exits 0 whenever the
+# directory already exists, the lock is held by a simulated holder, and ch4 must
+# still wait.
+echo ""
+echo "Test C4: Held lock blocks even when mkdir reports success on an existing dir"
+BG_PID7=""
+setup_repo
+create_test_file "file_ch4.txt" "channel 4 content"
+mkdir -p "verification_findings/_pending_sonnet/ch4"
+create_heartbeat "verification_findings/_pending_sonnet/ch4"
+
+SHIM_DIR="$TMPDIR_ROOT/shim"
+mkdir -p "$SHIM_DIR"
+REAL_MKDIR="$(command -v mkdir)"
+cat > "$SHIM_DIR/mkdir" << SHIM_EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in -*) ;; *) [[ -d "\$a" ]] && exit 0 ;; esac
+done
+exec "$REAL_MKDIR" "\$@"
+SHIM_EOF
+chmod +x "$SHIM_DIR/mkdir"
+
+COMMITS_BEFORE=$(git log --oneline | wc -l | tr -d ' ')
+LOCK_DIR=".git/commit.lock"
+mkdir -p "$LOCK_DIR"
+date +%s > "$LOCK_DIR/time"
+echo "99999" > "$LOCK_DIR/pid"
+echo "simulated-holder" > "$LOCK_DIR/channel"
+
+{
+  PATH="$SHIM_DIR:$PATH" bash "$REPO/scripts_mock/channel_commit.sh" \
+    --channel 4 \
+    --files "file_ch4.txt" \
+    -m "test: ch4 shim mkdir" \
+    --skip-squad \
+    > "$TMPDIR_ROOT/ch4_stdout" 2> "$TMPDIR_ROOT/ch4_stderr"
+  echo $? > "$TMPDIR_ROOT/ch4_exit"
+} &
+BG_PID7=$!
+
+sleep 2
+
+TOTAL=$((TOTAL + 1))
+if kill -0 "$BG_PID7" 2>/dev/null; then
+  echo -e "  ${GREEN}PASS${NC}: ch4 still waiting while the lock is held"
+  PASS=$((PASS + 1))
+else
+  echo -e "  ${RED}FAIL${NC}: ch4 exited while the lock was held (took the lock because mkdir reported success)"
+  echo "    ch4 stderr: $(cat "$TMPDIR_ROOT/ch4_stderr" 2>/dev/null)"
+  FAIL=$((FAIL + 1))
+fi
+
+COMMITS_DURING=$(git log --oneline | wc -l | tr -d ' ')
+TOTAL=$((TOTAL + 1))
+if [[ "$COMMITS_DURING" -le "$COMMITS_BEFORE" ]]; then
+  echo -e "  ${GREEN}PASS${NC}: no commit while the lock is held (before=$COMMITS_BEFORE, during=$COMMITS_DURING)"
+  PASS=$((PASS + 1))
+else
+  echo -e "  ${RED}FAIL${NC}: commit landed while the lock was held (before=$COMMITS_BEFORE, during=$COMMITS_DURING)"
+  FAIL=$((FAIL + 1))
+fi
+
+rm -rf "$LOCK_DIR"
+wait "$BG_PID7" 2>/dev/null || true
+BG_PID7=""
+
+CH4_EXIT=$(cat "$TMPDIR_ROOT/ch4_exit" 2>/dev/null || echo "unknown")
+TOTAL=$((TOTAL + 1))
+if [[ "$CH4_EXIT" == "0" ]] && git log --oneline | grep -q "ch4 shim mkdir"; then
+  echo -e "  ${GREEN}PASS${NC}: ch4 committed after the lock was released"
+  PASS=$((PASS + 1))
+else
+  echo -e "  ${RED}FAIL${NC}: ch4 did not commit after release (exit=$CH4_EXIT)"
+  echo "    ch4 stderr: $(cat "$TMPDIR_ROOT/ch4_stderr" 2>/dev/null)"
+  FAIL=$((FAIL + 1))
+fi
+
+assert_no_lock "lock dir absent after ch4 completion"
+
+teardown_repo
 
 # ==================== SUMMARY ====================
 

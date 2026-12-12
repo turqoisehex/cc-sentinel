@@ -319,6 +319,27 @@ assert_stderr_contains "[Ss]tale" "reports stale lock removal"
 assert_no_lock "stale lock cleaned up"
 teardown_repo
 
+# --- Test 7b: Stale lock with no time file (holder died before writing it) ---
+# The lock dir holds only a dead holder's pid, aged 200s (threshold 120s). Age
+# falls back to the pid file's mtime, so the lock goes stale instead of making
+# every waiter time out.
+echo ""
+echo "Test 7b: Stale lock with no time file -> aged by the pid file's mtime and removed"
+setup_repo
+create_test_file "file_g2.txt" "content G2"
+create_heartbeat
+mkdir -p .git/commit.lock
+echo "99999" > .git/commit.lock/pid
+pid_win=$(cygpath -w ".git/commit.lock/pid" 2>/dev/null || echo ".git/commit.lock/pid")
+python -c "import os, time; os.utime(r'$pid_win', (time.time()-200, time.time()-200))" 2>/dev/null || \
+  python3 -c "import os, time; os.utime(r'$pid_win', (time.time()-200, time.time()-200))" 2>/dev/null || \
+  touch -d "200 seconds ago" ".git/commit.lock/pid" 2>/dev/null
+run_commit --files "file_g2.txt" -m "test: stale lock without time"
+assert_exit 0 "exits successfully (time-less stale lock removed)"
+assert_stderr_contains "[Ss]tale" "reports stale lock removal"
+assert_no_lock "time-less stale lock cleaned up"
+teardown_repo
+
 # --- Test 8: Unknown argument -> error ---
 echo ""
 echo "Test 8: Unknown argument -> error"
