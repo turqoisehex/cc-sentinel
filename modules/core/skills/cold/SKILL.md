@@ -42,6 +42,18 @@ If shared CT and channel CT both exist, ensure they don't contradict each other 
 
 Report: "/cold slim: edited <file>, fixed N stale refs, resolved N dangling references." If nothing needed changing: "/cold slim: CT already cold-start ready."
 
+### Step 3: Hand the user a restart prompt
+
+The user compacts by hand (`/compact`); the model cannot. End the /cold reply with a ready-to-paste restart prompt in its own fenced `text` block, and say: "Run /compact, then paste this." The prompt must stand alone for a zero-context session:
+
+- the absolute path of the target CT, and the instruction to read its cold-start block first and then the running-log tail;
+- the task and phase in one line, and the exact next action;
+- every background task still running (task id, what it writes, where its output lands) and what to do when it reports;
+- the procedural rules a fresh session would most likely break (for example: who triages, one-at-a-time constraints, budget limits the user set), each quoted or pointed to in CT;
+- "Do not ask to confirm; continue the work."
+
+Keep it under about 15 lines; CT carries the detail.
+
 ---
 
 ## `/cold full` procedure
@@ -148,7 +160,7 @@ Read both agent result files and CT. For each grill question, verify checkable a
 3. **"What's most likely wrong?"** — Implicit orphans. Stale status markers.
 4. **"What assumption haven't I verified?"** — Sprint number? Commit hash? Agent results?
 
-Report: orphans resolved (N), transcript items rescued (N), incomplete items written (N), stale refs fixed (N), grill issues (N found/N fixed).
+Report: orphans resolved (N), transcript items rescued (N), incomplete items written (N), stale refs fixed (N), grill issues (N found/N fixed). Then end with the restart prompt (slim Step 3).
 
 ---
 
