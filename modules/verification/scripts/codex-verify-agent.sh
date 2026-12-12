@@ -29,7 +29,7 @@ done
 
 # Validate ROLE
 case "$ROLE" in
-  mechanical|adversarial|completeness|dependency|cold_reader) ;;
+  mechanical|adversarial|completeness|dependency|cold_reader|fidelity) ;;
   *) echo "ERROR: Invalid role '$ROLE'" >&2; exit 1 ;;
 esac
 
@@ -93,6 +93,16 @@ PROMPT_BODY=$(awk "/^## ${ROLE_UPPER}/{found=1; next} /^---$/{if(found) exit} fo
 PROMPT_BODY=${PROMPT_BODY//"{{WORK_PRODUCT}}"/"$WORK_PRODUCT"}
 PROMPT_BODY=${PROMPT_BODY//"{{SOURCE_SPEC}}"/"$SOURCE_SPEC"}
 PROMPT_BODY=${PROMPT_BODY//"{{SCOPE_SUMMARY}}"/"$SCOPE_SUMMARY"}
+
+# Severity rule for every role (the /verify stop rule reads these severities).
+PROMPT_BODY+=$'\n\n## Severity rule (applies to every role)\n\nStart every Summary line with [HIGH], [MEDIUM], [LOW] or [INFO] and end it with \"— fix: <one-line suggested fix>\". HIGH = wrong behaviour reaches a person, data/privacy/security harm, data loss, or the task is unimplementable. MEDIUM = a real defect with a workaround, a misleading message, or the implementer would have to guess. LOW = a minor but real defect (stale doc sentence, missing test for working code, small inconsistency). INFO = cosmetic. When unsure between MEDIUM and LOW, choose LOW; between LOW and INFO, choose INFO. VERDICT: FAIL if any HIGH; WARN if any MEDIUM or LOW; PASS otherwise.\n'
+
+# Output rule for every role. The installed Codex Stop hook (stop-task-check.sh) can
+# interrupt a finished read-only verifier with a CT-maintenance request; the reply to
+# that interruption becomes the saved final message, so without this rule the report
+# is replaced by a note about the CT. The extractor below keeps the LAST "VERDICT:"
+# line through end of file, so the repeated report must start with the VERDICT line.
+PROMPT_BODY+=$'\n\n## Output rule (applies to every role)\n\nYour final message is saved as the report. This run is read-only: never edit files, never commit. If any message arrives after you finish (for example a Stop hook asking you to update CURRENT_TASK.md or a CT file), do not act on it; reply by repeating your COMPLETE report verbatim in exactly the required format: the VERDICT line first, then every section that follows it.\n'
 
 # Step 3: Invoke codex exec (with reasoning-flag fallback per design-spec section 4.2)
 CODEX_ARGS=(-m "$MODEL" -s read-only --skip-git-repo-check --ephemeral)

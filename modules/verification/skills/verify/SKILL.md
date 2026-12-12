@@ -1,15 +1,15 @@
 ---
 name: verify
-description: "Launch verification squad (5 Sonnet minimum + Codex interleaved when available)"
+description: "Launch verification squad (6 roles incl. fidelity; Sonnet R1-R2, Codex R3-R5; stop after R3 when no MEDIUM/HIGH remains)"
 ---
 
 # /verify — Launch Verification Squad
 
 **Trigger:** `/verify [scope]`
 
-Run the Verification Squad (5 parallel agents) against a specified scope of work.
+Run the Verification Squad (6 parallel role agents per slice) against a specified scope of work, in rounds: the squad reports ranked findings, the parent checks each finding is real, a fixer applies every real fix, and the next round runs the same prompts on the fixed tree.
 
-**THE INTERLEAVED PROCEDURE IS MANDATORY WHEN CODEX IS ON PATH. "Interleaved" = R1 (5 Sonnet) → R2 (5 Codex) → R3 (flagged-role Sonnet re-validation) → Gate → conditional R4 → Opus closure. All phases fire per the rules in "Default mode" below. No phase may be skipped, reduced, or omitted. The scope type (spec, plan, code, config, 10 lines or 10,000 lines) NEVER grants discretion to run fewer phases or fewer agents. "It's just a spec" / "it's only N lines" / "it's not a codebase artifact" = rationalization. Execute the full procedure or do not invoke /verify at all. A partial run — regardless of justification — is INVALID and its output MUST NOT be acted on.**
+**THE ROUND PROCEDURE IS MANDATORY. Rounds = R1 (6 roles, Sonnet) → fix → R2 (flagged roles, Sonnet) → fix → R3 (flagged roles, Codex) → fix → stop if R3 had no real MEDIUM/HIGH finding, else R4 and R5 (flagged roles, Codex) with the same check after each. All steps fire per "Default mode" below. No role may be skipped in R1 and no step may be skipped. The scope type (spec, plan, code, config, 10 lines or 10,000 lines) NEVER grants discretion to run fewer roles or fewer rounds than the stop rule requires. "It's just a spec" / "it's only N lines" / "it's not a codebase artifact" = rationalization. Execute the full procedure or do not invoke /verify at all. A partial run — regardless of justification — is INVALID and its output MUST NOT be acted on.**
 
 **Channel:** CT=`CURRENT_TASK_chN.md` (channeled) or `CURRENT_TASK.md`. Scripts: `SENTINEL_CHANNEL=N`. `[chN/]`=dispatch subdir, `[_chN]`=file suffix, `[chN_]`=squad prefix.
 
@@ -33,6 +33,8 @@ Run the Verification Squad (5 parallel agents) against a specified scope of work
 
 Run the appropriate git diff command. Use `--stat` for overview. Produce a **change summary**.
 
+**Slices (large scope).** One agent cannot read a large work product with care. When the scope exceeds about 3,000 changed lines, split it into **slices**: each slice is one subsystem plus the spec sections that govern it, small enough (about 3,000 changed lines) for one agent to read fully. List the slices, with their files and spec sections, in the manifest (`slices`). Every role runs on every slice in R1. The default scope is what changed (the diff), never the whole codebase unless the user names it.
+
 ### Step 2: Identify source spec
 
 Check in order: (1) CT spec reference, (2) user's invocation, (3) changed files -> governing spec, (4) user's original request. Never silently skip.
@@ -42,122 +44,92 @@ Check in order: (1) CT spec reference, (2) user's invocation, (3) changed files 
 ```
 WORK_PRODUCT: [changed files with paths]
 SOURCE_SPEC: [spec file path, or "User request: <quoted text>"]
+DESIGN_SOURCES: [decision log, approved wording, UX/design docs the fidelity role traces from; "none" if the project has none]
 SCOPE_SUMMARY: [one sentence]
+SLICES: [slice name → files + governing spec sections; "single" when under ~3,000 changed lines]
 SQUAD_DIR: squad_[chN_]sonnet/
 ```
 
 ### Step 4: Launch verification
 
-**Which mode am I in?** Check env: `SENTINEL_LISTENER=true` → Sonnet listener (spawn agents directly with `run_in_background: true`, write to squad dir, no file-based dispatch). `CC_DUO_MODE=1` and not a Sonnet listener → Duo mode (file-based dispatch via `_pending_sonnet/[chN/]squad_<timestamp>.md` with YAML frontmatter; wait via `bash ~/.claude/scripts/wait_for_results.sh` run in background). Neither → Default mode (native dispatch — interleaved phases when Codex available, see below).
+**Which mode am I in?** Check env: `SENTINEL_LISTENER=true` → Sonnet listener (spawn agents directly with `run_in_background: true`, write to squad dir, no file-based dispatch). `CC_DUO_MODE=1` and not a Sonnet listener → Duo mode (file-based dispatch via `_pending_sonnet/[chN/]squad_<timestamp>.md` with YAML frontmatter; wait via `bash ~/.claude/scripts/wait_for_results.sh` run in background). Neither → Default mode (native dispatch — the round loop, see below).
 
 **`/verify local <scope>`:** explicit override — forces native agent execution regardless of env. Useful when you want the squad to run in this terminal rather than dispatching via duo file-signal.
 
-**Default mode (native dispatch — interleaved phases):**
+**Default mode (native dispatch — the round loop):**
 
-Parent enters the interleaved phase loop after writing manifest:
+The six roles: `mechanical`, `adversarial`, `completeness`, `dependency`, `cold_reader`, `fidelity`. Prompts: `~/.claude/reference/verification-squad.md` (Sonnet) and `~/.claude/reference/codex-verification-prompts.md` (Codex). Every finding carries a severity (HIGH / MEDIUM / LOW / INFO, defined in verification-squad.md "Severity Calibration") and a suggested fix.
 
-1. **Codex availability check:** `which codex || which codex.cmd` (Git Bash on Windows). If absent → fall back to 5-agent Sonnet-only with unprefixed filenames (existing behavior, skip R2/R3/R4).
+Parent enters the round loop after writing the manifest:
 
-2. **R1: 5 Sonnet agents (baseline sweep)**
-   ONE message, all 5 parallel: `Agent(model: "sonnet", run_in_background: true)` × 5
-   Filenames: `sonnet_mechanical.md`, `sonnet_adversarial.md`, `sonnet_completeness.md`, `sonnet_dependency.md`, `sonnet_cold_reader.md`
-   Wait for all 5 to complete. Read outputs.
+1. **R1 — Sonnet, all 6 roles on every slice.** ONE message, all agents parallel: `Agent(subagent_type: "verify-<role>", run_in_background: true)` × (6 × slices). Each `verify-<role>` agent type pins Sonnet, carries a tools allowlist and loads its role section of `verification-squad.md` itself, so the prompt passes only WORK_PRODUCT, SOURCE_SPEC (a path), DESIGN_SOURCES, SCOPE_SUMMARY, the slice and the output path. The Cold Reader gets no DESIGN_SOURCES and only the SOURCE_SPEC path, which it opens after its cold read; never paste spec text or design decisions into its prompt. Every Sonnet round (R1, R2, and a Codex-unavailable round) uses these agent types. Filenames: `sonnet_r1_<role>[_<slice>].md`. Wait for all. Read every output.
 
-3. **Fix R1:** Fix all above-INFO findings in place. Run integrity scan (codex-postfix-scan.sh). Proceed only after CLEAN.
+2. **Triage + fix R1** (Step 5): the parent checks every finding is real, then a fixer applies every real fix above INFO. Integrity scan → CLEAN.
 
-4. **R2: 5 Codex agents (cross-architecture sweep on post-fix content)**
-   ONE message, all 5 parallel: `Bash(~/.claude/scripts/codex-verify-agent.sh -m MODEL --reasoning xhigh -r ROLE -w WORK_PRODUCT -s SOURCE_SPEC -S "SCOPE" -o SQUAD_DIR/codex_ROLE.md, run_in_background: true)` × 5
-   MODEL = manifest `codex_model` value (default: `gpt-5.4` with `--reasoning xhigh`)
-   Wait for all 5 to complete. Read outputs.
-   R2 is UNCONDITIONAL — runs regardless of R1 results (DD-11).
+3. **R2 — Sonnet, flagged pairs only.** Re-run each role-slice pair that had at least one REAL finding above INFO in R1 (false positives do not count). Filenames `sonnet_r2_<role>[_<slice>].md`. Triage + fix. If a round has no REAL finding above INFO (R1 all PASS, or every finding a false positive), no pair is flagged and the loop ends there.
 
-5. **Fix R2:** Fix all above-INFO Codex findings in place. Integrity scan → CLEAN.
+4. **R3 — Codex, flagged pairs only.** Re-run each pair with a real finding above INFO in R2: `Bash(~/.claude/scripts/codex-verify-agent.sh -m MODEL --reasoning high -r ROLE -w WORK_PRODUCT -s SOURCE_SPEC -S "SCOPE" -o SQUAD_DIR/codex_r3_<role>[_<slice>].md, run_in_background: true)` where `-w` = the slice's files and `-s` = the slice's spec sections (fidelity: plus DESIGN_SOURCES). MODEL = the Codex model set in manifest `codex_model` (default: your current best Codex model; reasoning `high` for every Codex run). Before the first Codex dispatch of a session, confirm the model id answers with a one-line ping (`codex exec -m <codex_model> --skip-git-repo-check "Reply with exactly: PING"`). Triage + fix.
 
-6. **R3: Sonnet re-validation (flagged roles only)**
-   Re-run Sonnet on any role where R1 OR R2 produced above-INFO findings.
-   Roles that were all-PASS in both R1 and R2 are NOT re-run.
-   Overwrites R1 output files for re-run roles.
-   **UX trace enforcement (cold_reader only):** After reading cold_reader output, if work product includes presentation-layer, domain-layer, or engine code (e.g., `src/ui/`, `src/views/`, `lib/presentation/`, `src/domain/`, or equivalent project paths) AND the output lacks `## UX Journey Trace` section → treat as incomplete (re-run cold_reader with fresh prompt).
+5. **Stop rule after R3:** if R3 produced NO real MEDIUM or HIGH finding, the loop ends here. Its real LOW findings are fixed (with tests) and NOT re-verified by another round. This applies only after R3: in R1 and R2 a real LOW is a finding above INFO, so its role-slice pair is re-run in the next round (steps 3 and 4).
 
-   **All-Codex-TRANSIENT in R2:** If all 5 Codex agents return TRANSIENT, R3 becomes a full 5-role Sonnet re-run (no cross-architecture data exists).
+6. **R4, then R5 — Codex, flagged pairs only**, same as R3, run only while the previous round produced a real MEDIUM or HIGH finding. Re-run pairs = those with a real finding above INFO in the previous round. After each round apply the same stop rule. After R5, if R5 produced any REAL MEDIUM/HIGH finding (its fix is unverified), write `VERIFICATION_BLOCKED` + the open items to CT and surface them to the user.
 
-7. **Gate decision:**
-   - All R3 Sonnet PASS → Opus closure
-   - Any R3 Sonnet FAIL/WARN → R4
+7. **Codex unavailable** (TRANSIENT: usage cap, auth, not installed): that round runs the same pairs on Sonnet instead. Write each Sonnet output to `sonnet_r<N>_<role>[_<slice>].md` and, in the manifest written for that round, list it in `launched` in place of the `codex_r<N>_<role>[_<slice>].md` name (a Codex file holding `VERDICT: TRANSIENT` left in `launched` blocks the commit gate). Log one line in CT (`R<N> Codex unavailable — <reason>; ran on Sonnet`). The loop and stop rule are unchanged.
 
-8. **R4 (conditional): Codex on failing roles only**
-   MODEL = manifest `codex_model_r4` value (default: `gpt-5.5` with `--reasoning xhigh`)
-   Run only on roles that still have FAIL/WARN in R3.
-   Fix → re-run Sonnet on those roles → re-evaluate gate.
-   Max 2 additional R4+R3' cycles. Total phase cap: 7 phases before VERIFICATION_BLOCKED.
+**No Opus round.** The loop ends by the stop rule; there is no closure round (budget).
 
-9. **Opus closure:** After gate passes, write new manifest to `squad_[chN_]opus/` BEFORE any progress message (ensures `stop-task-check.sh` sees the Opus dir immediately). Then dispatch 5 Opus agents. Both squad dirs must pass commit gate independently.
+**HARD — re-run prompt scope (cause of a real squad failure):** every re-run prompt MUST be the role's FULL open-ended lens, IDENTICAL in scope to round 1. NEVER name a prior finding or fix; NEVER append "verify that X landed" / "confirm the fix" / "with attention to the recent fixes A/B/C" / "re-check fix Y" to the prompt. Scoping a re-run to the known fixes makes the agent TUNNEL onto the named items and go BLIND to the NEW regressions a fix may have introduced — which is the entire reason a re-run exists. A re-run prompt that references prior findings/fixes is a procedural FAILURE: stop those agents, re-launch with the clean open-ended lens, and discard the scoped output. The re-run is "same lens, fresh tree" — never "check my fixes."
 
-**NEVER spawn a "dispatcher" subagent to launch agents on your behalf. Subagents cannot spawn subagents.** Launching fewer than 5 Sonnet agents in R1 is a procedural failure.
+**UX trace enforcement (cold_reader only):** After reading cold_reader output, if work product includes presentation-layer, domain-layer, or engine code (e.g., `src/ui/`, `src/views/`, `app/views/`, `src/domain/`, or equivalent project paths) AND the output lacks `## UX Journey Trace` section → treat as incomplete (re-run cold_reader with fresh prompt).
 
-#### Step 4a: Write manifest — ALL 5 agents, always
+**Intent trace enforcement (fidelity only):** if the output lacks its `## Intent Trace` table (design item → intention → expected outcome → code path → observed outcome) → treat as incomplete and re-run fidelity with a fresh prompt. The same applies to its `## Hunt Coverage` table (one row per hunt H1-H7, filled even when a hunt found nothing) and its `## Field Consumption` table ([C]/[T]/[D] per data field): perfect builds `fidelity_audit.md` and `field_consumption_audit.md` from them.
 
-**There is no filtering. All 5 agents run on every invocation, regardless of file type, scope size, or any other factor. Reasoning about which agents are "relevant" is the failure mode — stop and launch all 5.**
+**NEVER spawn a "dispatcher" subagent to launch agents on your behalf. Subagents cannot spawn subagents.** Launching fewer than 6 roles per slice in R1 is a procedural failure.
 
-**Before writing `manifest.json`: delete any existing `manifest.json` in the squad dir.** Stale partial-run manifests poison the commit gate (which checks filenames against the `launched` list verbatim). Agent names MUST include the `.md` extension.
+#### Step 4a: Write manifest — ALL 6 roles on every slice in R1, always
+
+**There is no filtering in R1. All 6 roles run on every slice, regardless of file type, scope size, or any other factor. Reasoning about which roles are "relevant" is the failure mode — stop and launch all 6.**
+
+**Before writing `manifest.json`: delete any existing `manifest.json` in the squad dir.** Stale partial-run manifests poison the commit gate (which checks filenames against the `launched` list verbatim). Agent names MUST include the `.md` extension. Rewrite the manifest at the start of every round so `launched` lists that round's files (the commit gate checks the files of the latest round).
 
 ```json
-{"launched": ["sonnet_mechanical.md", "sonnet_adversarial.md", "sonnet_completeness.md", "sonnet_dependency.md", "sonnet_cold_reader.md"], "codex": ["codex_mechanical.md", "codex_adversarial.md", "codex_completeness.md", "codex_dependency.md", "codex_cold_reader.md"], "codex_model": "gpt-5.4", "codex_model_r4": "gpt-5.5", "reason": "interleaved squad — R1 Sonnet, R2 Codex, R3 re-validate, R4 conditional", "timestamp": "ISO"}
+{"round": 1, "launched": ["sonnet_r1_mechanical.md", "sonnet_r1_adversarial.md", "sonnet_r1_completeness.md", "sonnet_r1_dependency.md", "sonnet_r1_cold_reader.md", "sonnet_r1_fidelity.md"], "slices": [{"name": "single", "files": ["..."], "spec": ["..."]}], "codex_model": "<your-codex-model-id>"}
 ```
 
-When Codex CLI is absent: `launched` uses unprefixed filenames, `codex`/`codex_model`/`codex_model_r4` are omitted entirely. Fallback manifest:
+Only `launched` (read by the commit and stop hooks), `slices` and `codex_model` (read by this procedure) matter; extra fields such as a reason or timestamp are never read.
 
-```json
-{"launched": ["mechanical.md", "adversarial.md", "completeness.md", "dependency.md", "cold_reader.md"], "reason": "full squad — Codex absent, Sonnet-only fallback", "timestamp": "ISO"}
-```
+With slices, every filename carries the slice name as a suffix (`sonnet_r1_mechanical_booking.md`) and `launched` lists one file per role per slice.
 
 **Duo mode dispatch sequence** (when using file-based dispatch):
-1. Update CT — cold-start ready.
+1. Update CT — cold-start ready. Delete every file the prompt lists as an `output_path` (`rm -f`): the wait loop only checks that files exist, so a verdict left over from an earlier dispatch would end it at once.
 2. Write squad prompt to `verification_findings/_pending_sonnet/[chN/]squad_<timestamp>.md`.
 3. Run wait loop for result files.
 4. Read results when they appear.
 
-YAML frontmatter required:
+YAML frontmatter required (R1, one slice; add one entry per role per slice):
 
 ```yaml
 ---
 type: squad
 agents:
   - name: mechanical
-    output_path: verification_findings/squad_[chN_]sonnet/sonnet_mechanical.md
+    output_path: verification_findings/squad_[chN_]sonnet/sonnet_r1_mechanical.md
   - name: adversarial
-    output_path: verification_findings/squad_[chN_]sonnet/sonnet_adversarial.md
+    output_path: verification_findings/squad_[chN_]sonnet/sonnet_r1_adversarial.md
   - name: completeness
-    output_path: verification_findings/squad_[chN_]sonnet/sonnet_completeness.md
+    output_path: verification_findings/squad_[chN_]sonnet/sonnet_r1_completeness.md
   - name: dependency
-    output_path: verification_findings/squad_[chN_]sonnet/sonnet_dependency.md
+    output_path: verification_findings/squad_[chN_]sonnet/sonnet_r1_dependency.md
   - name: cold_reader
-    output_path: verification_findings/squad_[chN_]sonnet/sonnet_cold_reader.md
+    output_path: verification_findings/squad_[chN_]sonnet/sonnet_r1_cold_reader.md
+  - name: fidelity
+    output_path: verification_findings/squad_[chN_]sonnet/sonnet_r1_fidelity.md
 ---
 ```
 
-Codex-absent fallback (unprefixed):
+The manifest `launched` field must match the YAML `output_path` basenames exactly — mismatch triggers commit gate failure.
 
-```yaml
----
-type: squad
-agents:
-  - name: mechanical
-    output_path: verification_findings/squad_[chN_]sonnet/mechanical.md
-  - name: adversarial
-    output_path: verification_findings/squad_[chN_]sonnet/adversarial.md
-  - name: completeness
-    output_path: verification_findings/squad_[chN_]sonnet/completeness.md
-  - name: dependency
-    output_path: verification_findings/squad_[chN_]sonnet/dependency.md
-  - name: cold_reader
-    output_path: verification_findings/squad_[chN_]sonnet/cold_reader.md
----
-```
-
-When Codex is absent: use the unprefixed YAML template above. The manifest `launched` field must match the YAML `output_path` basenames exactly — mismatch triggers commit gate failure.
-
-After frontmatter, include: WORK_PRODUCT, SOURCE_SPEC, SCOPE_SUMMARY, and the full 5-agent prompts from `.claude/reference/verification-behavior.md` (or your project's equivalent verification-behavior reference).
+After frontmatter, include: WORK_PRODUCT, SOURCE_SPEC, SCOPE_SUMMARY, the slice list, DESIGN_SOURCES, and the full 6-role prompts from `~/.claude/reference/verification-squad.md` (or your project's equivalent).
 
 ### Step 4b: While agents run
 
@@ -167,16 +139,24 @@ Do not idle. Proceed with queued work or run `/grill`. Do NOT launch a second /v
 
 When all expected result files present:
 
-1. Read all 5 agent output files (mechanical, adversarial, completeness, dependency, cold_reader). If any are missing, the run is INCOMPLETE — do not report results, re-run the missing agents.
-2. Present consolidated summary: each agent PASS/FAIL/WARN with issue count.
-3. **Fix everything above INFO automatically.** Do NOT ask the user. FAIL, WARN, HIGH, MEDIUM, LOW — all get fixed inline without permission. Only INFO items may be deferred.
-4. **Fixes MUST be in-place edits to the original wrong text.** (A "round" = one full launch of the 5-agent squad; see Step 6 "Fix loop" for the loop structure.) Find the wrong prose, code, or reference and change it at its source location. NEVER: append a "consolidated fixes" section, add "binding" appendix bullets, write correction blocks at the end of the file, or annotate the wrong text with "SUPERSEDED" markers while leaving it in place. These are all forms of fix theater — the original wrong text remains in the file, cold readers implement it, and the next round re-flags it. If the original text says X and it should say Y, the fix is: change X to Y. Not: leave X in § 2 and write "X is actually Y" in § 3.8. After applying in-place fixes, delete any prior-round appendix/binding/correction sections that are now redundant — git history preserves the trail.
+1. Read every agent output file of the round (each launched role on each slice). If any are missing, the round is INCOMPLETE — do not report results, re-run the missing agents.
+2. **Triage — the parent's job, before any fix.** Agents see one slice through one lens and can be wrong. For EACH finding, the parent checks the cited code, spec and decisions itself (grep/Read, never memory) and classifies it:
+   - **REAL** — the defect exists; keep the agent's severity or correct it with a one-line reason.
+   - **FALSE POSITIVE** — not a defect (wrong reading, phantom citation, out-of-date view, intended by a recorded decision); record the reason.
+   - **DESIGN QUESTION** — real facts, but whether it is a defect depends on owner intent that no layer settles (spec, DECISIONS, approved wording, git history). Only these go to the user.
+
+   Write the triage to `verification_findings/verify_r<N>_triage[_chN].md`: one line per finding with its file :: symbol, severity, classification and reason. Same defect reported by several agents = one line.
+
+   **False-positive FAIL files.** The commit hooks require `^VERDICT: (PASS|WARN)` on every file in the manifest `launched` list. A pair whose output says `VERDICT: FAIL` but has no REAL HIGH after triage is therefore re-run once more on the same model with the full lens, before the loop ends, writing to the SAME filename (`<model>_r<N>_<role>[_<slice>].md`, overwriting the FAIL file; the manifest `launched` entry is unchanged). Record the false-positive FAIL in the triage file first. If that re-run reports a REAL HIGH, it is fixed and the pair is re-run as usual. If the re-run again reports FAIL with no REAL HIGH, record both in the triage file and write `VERIFICATION_BLOCKED` with the open items to CT.
+3. Present a consolidated summary: per role and slice, the verdict and the count of REAL findings by severity.
+4. **Fix every REAL finding above INFO automatically.** Do NOT ask the user. HIGH, MEDIUM, LOW — all get fixed without permission, test first where code changes. Only INFO items may be deferred. Fixes are applied by a Sonnet fixer agent (`Agent(subagent_type: "sonnet-implementer")`, concise-summary contract, summary file `verification_findings/verify_r<N>_fixes[_chN].md`, which the parent reads before the integrity scan) working from the triage file, with a sibling sweep, then the project's fast suites to green.
+5. **Fixes MUST be in-place edits to the original wrong text.** (A "round" = one launch of the round's role agents; see Step 6 "Fix loop" for the loop structure.) Find the wrong prose, code, or reference and change it at its source location. NEVER: append a "consolidated fixes" section, add "binding" appendix bullets, write correction blocks at the end of the file, or annotate the wrong text with "SUPERSEDED" markers while leaving it in place. These are all forms of fix theater — the original wrong text remains in the file, cold readers implement it, and the next round re-flags it. If the original text says X and it should say Y, the fix is: change X to Y. Not: leave X in § 2 and write "X is actually Y" in § 3.8. After applying in-place fixes, delete any prior-round appendix/binding/correction sections that are now redundant — git history preserves the trail.
 
    **No annotations, no tombstones, no round markers — anywhere in the work product.** Round numbers, finding IDs, agent names, and fix rationale belong ONLY in the ephemeral squad output files (`verification_findings/squad_*/`) — never inline in body prose, code comments, or parenthetical edits. Banned shapes (in prose or code comments) include: `(M14 R18)`, `(Adv H4 R18)`, `(R<N>`, `<!-- fixed in R7 -->`, `// updated per finding M3`. These survive every round and accumulate as round-marker pollution. /verify does NOT commit (commit boundaries belong to /3 and /5) — the rationale trail lives in squad files for the loop and is then discarded.
-5. **Pause ONLY for genuine design decisions** — not fix permission. A design decision is: a choice with real tradeoffs that requires user intent (e.g., "which of two architectures," "include feature X or not"). Mechanical fixes, typos, stale references, broken citations, missing content, budget violations with an obvious resolution — these are NOT design decisions. Apply and move on.
-6. **Post-fix integrity scan.**
+6. **Pause ONLY for genuine design decisions** — not fix permission. A design decision is: a choice with real tradeoffs that requires user intent (e.g., "which of two architectures," "include feature X or not"). Mechanical fixes, typos, stale references, broken citations, missing content, budget violations with an obvious resolution — these are NOT design decisions. Apply and move on.
+7. **Post-fix integrity scan.**
 
-   **Skip rule:** If this round produced zero above-INFO findings, skip the scan entirely and proceed to item 7 ('Re-run any agent that returned anything above INFO') below. Otherwise:
+   **Skip rule:** If this round produced zero above-INFO findings, skip the scan entirely and proceed to item 8 ('Next round') below. Otherwise:
 
    **Shell prerequisite:** Run from Git Bash on Windows or bash/zsh on Linux/macOS. PowerShell and `cmd.exe` are NOT supported (no `~` expansion, no POSIX path resolution).
 
@@ -190,9 +170,9 @@ When all expected result files present:
 
    If any item is uncertain, do NOT run the scan yet. If the design-decision pause is currently in effect, defer this scan until the user resolves the decision and the remaining fixes are applied.
 
-   **Cardinality:** the scan fires exactly ONCE per round, AFTER all fix application is complete, BEFORE re-dispatching the next squad, regardless of how many fix-application units (Sonnet agents, direct edits) ran. If a round dispatched three separate fix-application agents, only one scan runs — at the end, when ALL above-INFO findings from this round have been resolved. Do NOT scan after each individual fix-application unit; that multiplies Codex invocations and rate-limit pressure without changing the fix-drift detection signal.
+   **Cardinality:** the scan fires exactly ONCE per round per spec (one run when the scope has one spec; one run for each spec when it has several), AFTER all fix application is complete, BEFORE re-dispatching the next squad, regardless of how many fix-application units (Sonnet agents, direct edits) ran. If a round dispatched three separate fix-application agents, only one scan runs per spec — at the end, when ALL above-INFO findings from this round have been resolved. Do NOT scan after each individual fix-application unit; that multiplies Codex invocations and rate-limit pressure without changing the fix-drift detection signal.
 
-   When all checklist items above are confirmed true, substitute the actual channel name into the path AND run the scan command below. `<spec_path>` is the spec file currently under verification (absolute or project-root-relative); when `/verify` scope is multiple files, run the scan once per spec.
+   When all checklist items above are confirmed true, substitute the actual channel name into the path AND run the scan command below. `<spec_path>` is the spec file currently under verification (absolute or project-root-relative); when the `/verify` scope has several specs, run the scan once for each.
 
    For an unchanneled run:
 
@@ -224,11 +204,11 @@ When all expected result files present:
 
    > **Meta-spec hazard — VERDICT echo.** The wrapper parses the first `^[[:space:]]*VERDICT: ` line in Codex's reply as Codex's verdict. If your spec body documents the wrapper's verdict vocabulary verbatim (as this section does, as `verification-behavior.md` does, as the implementation plan does), Codex may quote a `VERDICT: CLEAN` or `VERDICT: ARTIFACTS_FOUND` line from your spec when summarizing — the wrapper will then parse that quote as Codex's own verdict, yielding a spurious result. The wrapper pre-flight WARNs on this case but does not abort. Mitigation: before scanning a meta-spec, escape the VERDICT prefix in the spec body (e.g., write `VERDICT\:` or `VERD&#x200B;ICT:`), or scan a sanitized copy. Both mitigations render as the literal `VERDICT:` glyph sequence visually in most markdown viewers (`\:` strips the backslash on render; `&#x200B;` is a zero-width space invisible to readers); only the wrapper's regex parser sees the difference. The same caution applies to any spec body that includes literal Codex reply samples.
 
-   - Exit 0 (CLEAN) -> proceed to item 7 ('Re-run any agent that returned anything above INFO') in this Step 5 list.
+   - Exit 0 (CLEAN) -> proceed to item 8 ('Next round') in this Step 5 list.
 
-   - Exit 1 (ARTIFACTS_FOUND) -> **Pause this scan round (in-loop fix-and-resume — distinct from exit-4 STOP, which halts the loop and escalates to the operator).** Read integrity_scan.md, fix the reported artifacts in place, re-run the scan until CLEAN, then proceed to item 7. The scan reports any of seven controlled-vocabulary artifact patterns: DUPLICATE PARAGRAPHS, APPEND-INSTEAD-OF-EDIT, STALE CROSS-REFERENCES, ORPHAN PSEUDOCODE MARKERS, ROUND-MARKER POLLUTION, CODE-BLOCK FENCE IMBALANCE, ORPHAN TODO/FIXME MARKERS (full enumeration in `.claude/reference/verification-behavior.md` § "Post-fix integrity scan (mandatory before next round)"). *No hook enforces this. The next squad round will re-find the artifacts; bypassing exit 1 guarantees non-convergence in subsequent rounds. Compliance is the mechanism that keeps /verify rounds finite — the cost of skipping lands in the next round, not at commit time.* (The integrity scan is intentionally absent from the squad manifest's `"launched"` list and `safe-commit.sh` does not enforce it; see `.claude/reference/verification-behavior.md`.)
+   - Exit 1 (ARTIFACTS_FOUND) -> **Pause this scan round (in-loop fix-and-resume — distinct from exit-4 STOP, which halts the loop and escalates to the operator).** Read integrity_scan.md, fix the reported artifacts in place, re-run the scan until CLEAN, then proceed to item 8 ('Next round'). The scan reports any of seven controlled-vocabulary artifact patterns: DUPLICATE PARAGRAPHS, APPEND-INSTEAD-OF-EDIT, STALE CROSS-REFERENCES, ORPHAN PSEUDOCODE MARKERS, ROUND-MARKER POLLUTION, CODE-BLOCK FENCE IMBALANCE, ORPHAN TODO/FIXME MARKERS (full enumeration in `.claude/reference/verification-behavior.md` § "Post-fix integrity scan (mandatory before next round)"). *No hook enforces this. The next squad round will re-find the artifacts; bypassing exit 1 guarantees non-convergence in subsequent rounds. Compliance is the mechanism that keeps /verify rounds finite — the cost of skipping lands in the next round, not at commit time.* (The integrity scan is intentionally absent from the squad manifest's `"launched"` list and `safe-commit.sh` does not enforce it; see `.claude/reference/verification-behavior.md`.)
 
-   - Exit 2 (transient) -> **Action:** skip the scan this round. Log a one-line note in CT (`integrity scan exit 2 — <VERDICT>`) and proceed to item 7 ('Re-run any agent that returned anything above INFO') in this Step 5 list. Do NOT re-run the scan on this round; the 5 Sonnet agent squad is the floor, the scan is additive. The wrapper auto-promotes a second consecutive exit-2 to exit 4 (see below) — operators do not track this manually.
+   - Exit 2 (transient) -> **Action:** skip the scan this round. Log a one-line note in CT (`integrity scan exit 2 — <VERDICT>`) and proceed to item 8 ('Next round') in this Step 5 list. Do NOT re-run the scan on this round; the role agents are the floor, the scan is additive. The wrapper auto-promotes a second consecutive exit-2 to exit 4 (see below) — operators do not track this manually.
 
      **Sub-labels** (read the `VERDICT:` line in the findings file): `TRANSIENT_TIMEOUT`, `TRANSIENT_RATE_LIMIT`, `TRANSIENT_AUTH`, `TRANSIENT_NO_OUTPUT`. The wrapper remaps a malformed ARTIFACTS_FOUND reply (no `### A1:`/`### Artifact N:` body or missing `## Enumeration trace`) to `TRANSIENT_NO_OUTPUT`. A codex CLI broken-but-on-PATH (corrupt install, auth-crash-on-start) also surfaces here.
 
@@ -274,20 +254,17 @@ When all expected result files present:
    > **WARNING:** Do NOT export `CODEX_POSTFIX_NO_STREAK=1` into a shell profile (`.bashrc`, `.zshrc`, project `.env` sourced at startup) — that silently disables streak tracking for every subsequent session, making the safety counter inert without warning.
 
    > **Env-var bypass via captured stderr.** The wrapper treats `CODEX_POSTFIX_NO_STREAK=1` as equivalent to `--no-streak`. When the env var is set WITHOUT the flag, the wrapper emits a one-shot stderr tripwire WARN — but the WARN is suppressed when stderr is captured or discarded by a wrapping script (Sonnet listener, CI pipeline, direnv, `.envrc`, Nix shell). The env var still wins silently. If you have exported the env var anywhere in your environment, two operator-discipline rules apply: **(1) If you want streak tracking ACTIVE for a run, explicitly unset the env var on the invocation:** `env -u CODEX_POSTFIX_NO_STREAK ~/.claude/scripts/codex-postfix-scan.sh ...`. **(2) If you want streak tracking DISABLED, pass `--no-streak` explicitly** even if you've also exported the env var — the explicit flag in the invocation line is the only signal a code reviewer can audit later; the env var leaves no trace in shell history.
-7. **Phase progression (interleaved squad active):** R1 Sonnet → R2 Codex → R3 Sonnet re-validation → gate → conditional R4. Re-run only roles flagged in prior phases. In 5-agent fallback (Codex absent): re-run only agents that returned above-INFO. Fresh prompts in all modes — no prior-phase references.
-8. **Opus closure (interleaved squad active):** Fires ONLY after the R3 gate passes (all re-run Sonnet agents PASS). Manifest written to `squad_[chN_]opus/` BEFORE any progress message (ensures `stop-task-check.sh` sees the Opus dir immediately). Uses unprefixed filenames (`mechanical.md`, etc.). Both `squad_[chN_]sonnet/` and `squad_[chN_]opus/` dirs checked independently by commit gate. In 5-agent fallback (Codex absent): fires after all 5 Sonnet agents PASS in a round (existing behavior, unchanged).
+8. **Next round:** apply the stop rule (Default mode step 5/6). If another round is due, re-run each role-slice pair with a REAL finding above INFO in this round, on the model the round table sets (R2 Sonnet, R3-R5 Codex). Fresh, full-lens prompts — no prior-round references.
 
 ### Step 6: Fix loop
 
-**Fix ALL findings above INFO before launching the next round.** FAIL/WARN/MEDIUM/LOW + pre-existing issues surfaced by agents all qualify; only INFO defers. A fresh squad should return nothing but INFOs — selectively fixing only FAILs/HIGHs leaves a moving baseline that never converges. Apply every fix in-place per Step 5 #4. If round N+1 has MORE findings than round N, the fix method is broken — stop the loop, re-read every round-N fix, and convert any annotation to an in-place edit before continuing.
+**Fix ALL REAL findings above INFO before launching the next round.** HIGH/MEDIUM/LOW + pre-existing issues surfaced by agents all qualify; only INFO defers. Selectively fixing only HIGHs leaves a moving baseline that never converges. Apply every fix in place per Step 5 #5. If round N+1 has MORE real findings than round N, the fix method is broken — stop the loop, re-read every round-N fix, and convert any annotation to an in-place edit before continuing.
 
-When the interleaved squad is active, the fix loop is implicit in the R3/R4 cycle with gate check (max 7 phases). In 5-agent fallback mode (Codex absent), existing agent-scoped re-run applies unchanged (max 5 rounds). After the phase cap is reached: write `VERIFICATION_BLOCKED` + remaining issues to CT, present to user.
+The loop is R1 → R2 → R3, then R4 and R5 only while the previous round produced a real MEDIUM or HIGH finding. LOW findings are always fixed; from R3 on they never force another round (a REAL LOW in R1 or R2 still re-runs its pair in the next round). After R5, if R5 produced any REAL MEDIUM/HIGH finding (its fix is unverified): write `VERIFICATION_BLOCKED` + remaining issues to CT and present them to the user.
 
 **/verify itself never commits.** Commit boundaries belong to /3 (build end) and /5 (sprint end); the squad's role is to clear the path to those commits.
 
-**Opus closure round terminates the loop.** Per Step 5 #8: when the R3 gate passes (all re-run Sonnet agents PASS), Opus closure fires. Apply any above-INFO fixes from closure in-place. Do NOT spawn another round — closure is the terminator. The closure round does NOT count against the phase cap.
-
-**NEVER self-certify verification results before the Opus closure round.** Within the interleaved loop, after fixing findings, always progress to the next phase. The closure round itself is the only round whose fixes are not re-verified.
+**The last round's fixes are not re-verified by another round.** That is why its triage must be careful and its fixes test-first; the fast suites (and, where the project has one, the end-to-end suite) are the check on them.
 
 **Do not ask permission to fix.** Asking "should I fix and re-run?" is a procedural failure — the answer is always yes. Only genuine design decisions warrant a pause.
 

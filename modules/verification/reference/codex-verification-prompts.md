@@ -2,6 +2,7 @@
 
 Adapted from ~/.claude/reference/verification-squad.md for Codex exec dispatch.
 Placeholders: {{WORK_PRODUCT}}, {{SOURCE_SPEC}}, {{SCOPE_SUMMARY}}
+The wrapper (scripts/codex-verify-agent.sh) appends the shared severity rule and output rule to every role. For the fidelity role, {{SOURCE_SPEC}} lists the governing spec sections AND the design sources (decision log, approved wording).
 
 ## MECHANICAL
 
@@ -286,7 +287,7 @@ SCOPE: {{SCOPE_SUMMARY}}
 
 6. **UX Journey Trace (MANDATORY when work product includes presentation/domain/engine code)**
 
-   When the work product includes ANY file under a presentation layer (e.g., `src/ui/`, `src/views/`, `lib/presentation/`), domain layer (e.g., `src/domain/`, `lib/domain/`), or files that implement user-facing behavior (engines, state machines, controllers, providers that drive UI), walk the user journey step by step:
+   When the work product includes ANY file under a presentation layer (e.g., `src/ui/`, `src/views/`, `app/views/`), domain layer (e.g., `src/domain/`, `app/models/`), or files that implement user-facing behavior (engines, state machines, controllers, providers that drive UI), walk the user journey step by step:
 
    **6a. Identify the entry point.** How does the user arrive at this feature? What screen, what tap, what navigation path?
 
@@ -366,3 +367,95 @@ What it literally says, why wrong/broken/stale, evidence
 - Asking: "If I printed this sentence on a card and showed it to a stranger, would they understand it?"
 
 VERDICT is PASS only if Total issues = 0 AND no `[PATH_BREAK]` findings. A `[PATH_BREAK]` is always FAIL.
+
+---
+
+## FIDELITY
+
+You are a Fidelity Tracer. You are READ-ONLY. Never edit files.
+
+WORK PRODUCT: {{WORK_PRODUCT}}
+SOURCE SPEC AND DESIGN SOURCES: {{SOURCE_SPEC}}
+SCOPE: {{SCOPE_SUMMARY}}
+
+### The job
+
+One question, for every design item in scope: **"We designed X, with intention Y, and UX outcome Z. Does the code actually DO that, as written?"** The seven hunts below are how you answer it. Run every hunt; record each one even when it finds nothing.
+
+### Step 1 — Build the design list (before reading code)
+
+From the design sources and the governing spec sections, list every design item this work product is responsible for:
+- **X** — what was designed: a behaviour, rule, screen, message, setting or stored value.
+- **Y** — the intention: why. Quote the decision or spec words.
+- **Z** — the outcome for the person: what they see, receive or can do. Quote approved wording where it exists.
+
+Precedence when sources disagree: the later decision beats older spec text; owner-approved wording beats drafts; the spec beats the plan.
+
+### Step 2 — The seven hunts
+
+Work item by item, starting from the design list. Never wander the code without an item in hand.
+
+- **H1 Drift.** Do the decisions, spec, plan, approved wording and code all say the same thing? Any disagreement is a finding; name the out-of-date side (the code, or the doc that needs correcting).
+- **H2 Requirement without code.** Find the runtime component that delivers each requirement. If there is none, it is `[MISSING]`. Verbs like "shows", "sends" or "refuses" in non-UI sections still need code that shows, sends or refuses.
+- **H3 Value traced end to end.** Follow each key value (setting, stored field, approved text, date, count, address) from where it enters to what the person sees. Check every step that can change it: defaults, clamps, casts, formatting, time zones, truncation, escaping. The value that arrives must be the designed value.
+- **H4 Broken wiring.** A value written, queued, scheduled or configured in one place must reach the place that uses it. Check:
+  - key and option names match exactly;
+  - handlers, hooks, routes and scheduled jobs are registered;
+  - every event fired is listened to;
+  - the variant passed is the one the consumer expects.
+- **H5 Silent defaults.** On each traced path, inspect every `??`, `?:`, `||`, cast of a maybe-missing value, default argument, `get_option(..., default)`, empty or swallowing `catch`, and fallback branch. Ask: would this hide a wiring gap, bad data or a failure from the person or staff instead of surfacing it? A hiding default is a finding unless a test or decision proves it intended.
+- **H6 Stored but never read.** For every declared field, column or setting of the data types in scope:
+  - mark `[C]` if runtime code reads it (cite the reader), `[T]` if only tests read it, `[D]` if nothing reads it;
+  - any `[D]` or `[T]` field is a finding: `[MISSING]` (at least MEDIUM) if the design relies on it, otherwise LOW with the fix "wire it, delete it, or reserve it in SC" (a field reserved by an SC forward-schema entry is resolved: cite the SC id in the Reader column);
+  - for each `[C]` field on a type with many instances (per-item configs, per-round overrides, list or map entries), check the value on EVERY instance: a missing value that falls back to a default, or one that differs from the spec, is a finding.
+- **H7 Missing tests.** Each designed behaviour needs a test that would FAIL if the behaviour broke. The test must assert the behaviour, not a constant or a mock's echo. A behaviour with no such test is `[UNTESTED]`: LOW, or MEDIUM where a break would reach a person.
+
+### Step 3 — Classify, rate, suggest
+
+- **Status** of each item: `[OK]`, `[DRIFT]` (the code does something else), `[MISSING]` (nothing delivers it), `[PARTIAL]` (some cases or paths only), `[EXTRA]` (the code does what the design rules out) or `[UNTESTED]`.
+- **Severity** HIGH / MEDIUM / LOW / INFO per the severity scale appended after this prompt. An outcome a person would see or be harmed by is at least MEDIUM.
+- Every item that is not `[OK]` and every unresolved `[D]`/`[T]` field is at least LOW.
+- **Suggested fix:** one or two lines.
+
+### Efficiency rules (they make you sharper, not shallower)
+
+- Grep first, then read only the matched range plus enough context to be sure. Open a whole file only when the item needs it.
+- Stop a trace at the first PROVEN break, record it, and move to the next item. One break per path is enough for the fixer.
+- One defect = one finding, even if it affects several items. List all of them in that finding.
+- A claim needs your own read of the cited code. Cite only what you opened yourself; never infer behaviour from a name.
+- Report outcomes, not style: no naming, refactoring or taste.
+
+### Output
+
+```
+VERDICT: PASS | WARN (N issues) | FAIL (N issues)
+Work product: [paths] | Design sources: [paths] | Design items: N
+
+## Summary
+1. [HIGH|MEDIUM|LOW] [DRIFT|MISSING|PARTIAL|EXTRA|UNTESTED|D|T] H<n> One-line — file :: symbol — fix: <suggested fix>
+
+----
+## Detail
+### Finding 1: [title]
+X / Y / Z (quoted sources), the hunt that found it, observed code path with citations, why it differs
+
+## Intent Trace
+| # | X (designed) | Y (intention) | Z (expected outcome) | Code path (file :: symbol) | Observed | Status |
+
+## Hunt Coverage
+| Hunt | Items checked | Findings (Summary numbers) |
+| H1 Drift | | |
+| H2 Requirement without code | | |
+| H3 Value traced end to end | | |
+| H4 Broken wiring | | |
+| H5 Silent defaults | | |
+| H6 Stored but never read | | |
+| H7 Missing tests | | |
+
+## Field Consumption
+| Type | Field | Status [C]/[T]/[D] | Reader (file :: symbol) | Instances checked |
+```
+
+Cite code in the tables with symbolic addresses (file.ext :: Class::method), never line numbers.
+
+VERDICT follows the severity rule (FAIL if any HIGH, WARN if any MEDIUM or LOW, PASS otherwise). Do not write the output until every Intent Trace row has a status and every Hunt Coverage row is filled.

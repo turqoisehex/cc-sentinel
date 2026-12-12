@@ -13,7 +13,7 @@ the phase skill.
 |-------|-------------|
 | `scopeContext` | What finders read: work products, plan, CT, spec, diff, the project DI-graph and entry-point modules. Assembled by the phase skill's shared `scopeContext` resolver. |
 | `scopeHash` | A working-tree content digest — see definition below. Computed by the PARENT per engine invocation and passed in. |
-| `finderSet` | A named, versioned collection of `finderLenses[]`. The active finderSet = the lenses declared in the phase finderSet section (§3 for `/5`; §3b for `/4`). |
+| `finderSet` | A named, versioned collection of `finderLenses[]`. The active finderSet = the lenses declared in the phase finderSet section (§3 for `/5`; §3c for `/3`). |
 | `finderLenses[]` | N adversarial roles, each a distinct lens and prompt. Each returns a schema-validated VERDICT; a missing or malformed VERDICT = FAIL + auto-retry that lens (never a silent pass). |
 | `dedupKey(f)` | The stable identity of a finding across rounds. Used by the dedup filter and the acceptedDeferrals ledger. |
 | `verifyLens` | The refute-it check applied to each fresh finding. Runs in a FRESH context — `{finding, scope}` only, never the finder's reasoning chain (Rule 7). |
@@ -25,7 +25,7 @@ the phase skill.
 
 **`scopeHash`** — A **working-tree content digest** over the resolved in-scope snapshot: the in-scope path set + their tracked-but-dirty content + relevant untracked/generated files + the CT/spec/plan text + the diff payload. A bare git tree hash is too narrow — it misses the uncommitted, untracked, and generated state the engine actually runs over. The PARENT computes it per engine invocation and passes it in; the engine re-validates it at every round boundary and before any terminal verdict. Any mismatch invalidates carried deterministic receipts, resets `dryStreak`, and forces a recompute before dry can be credited. Deferral-ledger and audit writes are EXCLUDED from the digest.
 
-**`materialization`** — An augmented skill authoring and launching a per-run Workflow from the prose proc-doc (no checked-in `.js`). Its success / run-error / no-op / fallback handling is the §4 gate. Confirmed capable (Task-1 spike, `wf_a8e1bb16-3b1`, PASS): a real adversarial-loop was materialized from the proc-doc shape, found a seeded gap, had fresh-context verifiers confirm `real-gap`, and returned `terminal: FINDINGS` with valid liveness.
+**`materialization`** — An augmented skill authoring and launching a per-run Workflow from the prose proc-doc. There is no checked-in `.js`. Its success / run-error / no-op / fallback handling is the §4 gate. Confirmed capable (Task-1 spike, `wf_a8e1bb16-3b1`, PASS): a real adversarial-loop was materialized from the proc-doc shape, found a seeded gap, had fresh-context verifiers confirm `real-gap`, and returned `terminal: FINDINGS` with valid liveness.
 
 **`coverage-receipt`** — The per-round record that every lens in the finderSet is accounted-for (the `lensStatus[]` entries) against the current `scopeHash`. A `carried-forward` deterministic lens counts as covered only while its receipt's `scopeHash` still matches the current value. Dry is credited only on a fully-covered round.
 
@@ -227,12 +227,6 @@ Valid `cadence` values: `"per-round"` (runs every round), `"pre-gate"` (runs onc
 ]
 ```
 
-**`/4` lane-6 per-component cadence:**
-
-```json
-[{ "check": "field-consumption", "cadence": "per-round", "receiptId": "6/field-consumption" }]
-```
-
 Output format (progress ticks, one per sub-check):
 
 ```
@@ -381,86 +375,13 @@ The production DI-graph file(s) and entry-point modules MUST be included in `sco
 
 ---
 
-## 3b. The 7-lens `/4` finderSet
-
-This is the named `/4` finderSet. Runs once per touched data-model TYPE `M` (determined by the Phase 2.5 resolver in the `/4` skill). **Lenses 8 and 9 are ABSENT** — they are structurally N/A for `/4` because `/4` never commits and runs pre-commit: lens 8 (call-site wiring assertions that require "deleting the block fails a test") and lens 9 (committed-state / full-suite / git-status) both require a committed state that `/4` does not produce. They apply post-commit only (`/5`'s domain). A `/4` finderSet reader must see this rationale without leaving `## 3b`. `lensCount: 7`.
-
-**finderSet declaration (read by the engine's lens-structure generalization):**
-- `lensCount: 7`
-- LLM lanes: `{1, 2, 3, 4, 5, 7}` — `model: sonnet` each
-- Deterministic lane: `{6}` — per-component cadence: `[{ "check": "field-consumption", "cadence": "per-round", "receiptId": "6/field-consumption" }]`
-- Deterministic count: 1 receipt per round
-
-**Adversarial prime (LLM lanes 1–5, 7 only):** *"Prove that `M`'s wiring is NOT fully or correctly complete. Default to finding a gap. 'Looks wired' = look harder — grep the call sites, open the cited file, confirm the claim."* Lane 6 is deterministic and is NOT primed.
-
-**Citation content-match obligation (LLM lanes):** Every finding citing a specific field, method, or file path MUST include a grep or Read artifact confirming the cited target was opened and the claimed content confirmed — never inferred from memory. A phantom citation (resolves-but-absent) is itself a finding. The PARENT must NOT assemble an unchecked LLM-lane claim into the artifact; if a lane emits a citation the PARENT cannot ground in a grep/Read, it is flagged as a phantom finding and treated as a live finding to fix.
-
-**`verifyLens` refute prompt (domain-specific; runs in a FRESH AGENT/context — never the same session or context window as the finder; only `{finding, scope}` is passed in, never the finder's reasoning chain):**
-*"Given {finding, type `M`, scope}: try to REFUTE — is this field truly dead? Is this fallback truly hiding a gap? Is this consumer truly missing? Default to REFUTED if the claim cannot be grounded in a grep/Read call on the cited target. Keep only survivors."*
-
-**Post-fix requirement re-read:** After the PARENT applies each fix and before a finding is considered resolved, the PARENT re-reads the governing source/spec requirement for `M` (as resolved in the Phase-0 provenance record) and confirms the fix actually satisfies that requirement — not merely that the finder stopped re-discovering it. A fix that lands but does not satisfy the requirement is NOT resolved.
-
-### The 7 lenses
-
-**Lens 1 — `[D]` declared-not-consumed (LLM)**
-A field, enum value, or method of `M` declared in the codebase but never read by any runtime consumer. Grep the project's source tree (`<src>` supplied by the phase skill) for read sites. A declaration with zero read sites is dead — FAIL.
-
-*Adversarial prime applies. Per-type scope.*
-
-**Lens 2 — `[F]` silent-fallback (LLM)**
-A consumer swallowing `M`'s value with a `??` or `||` default that hides a wiring gap — `params['fieldX'] ?? 4` where no test confirms `M` declares `fieldX`. Grep consumers for `?? ` and `|| ` near each consumption site.
-
-*Adversarial prime applies. Per-type scope.*
-
-**Lens 3 — `[M-class]` missing-consumer + regression (LLM)**
-A spec-required behavior of `M` with no code consumer — INCLUDING Phase-4(c): a whole spec feature with zero code declaration or consumer. Distinct from the run-level "source/spec unresolved" scoping error. Trace every spec requirement for `M` to a runtime component that READS and USES the field.
-
-*Adversarial prime applies. Per-type scope.*
-
-**Lens 4 — `[I]` incomplete-wiring (LLM)**
-A partially-wired path for `M`: the type is declared, a consumer exists, but the data flow has a break — a field that is passed to a constructor but never stored, a parameter read once but never propagated downstream, a conditional that short-circuits before the value reaches the display layer.
-
-*Adversarial prime applies. Per-type scope.*
-
-**Lens 5 — `[T]` value-trace + test-only (LLM)**
-Enumerate every numeric SOURCE claim governing `M` (duration, ratio, count, rate, threshold). Trace: source value → spec value → data-layer value → runtime value. **Each hop GROUNDED in an actual grep/Read call, never inferred from memory** (per `spec-verification.md` Phase 3). A consumed-but-WRONG-value field is a finding. Flag test-only fields (`[T]`).
-
-*Adversarial prime applies. Per-type scope.*
-
-**Lens 6 — field-consumption inventory (DETERMINISTIC)**
-The FULL `[C]/[T]/[D]` per-field table for `M`. Procedure: recursive grep over the project's source and test trees for files in `M`'s language — the primary portable form is `find <src> <test> -name '*.<ext>' | xargs grep -l 'TypeName'` (POSIX `find | xargs grep`), where `<src>`, `<test>`, and `<ext>` are supplied by the phase skill for the project's language (e.g. `find lib test -name '*.dart'` for Dart, `find src test -name '*.ts'` for TypeScript) — executed via the skill's Bash tool on Git Bash/bash, NOT PowerShell; use `tr -d '\r'` for CRLF-tolerant output on Windows hosts. The `grep -r --include='*.<ext>'` form is also acceptable where supported (both GNU grep and BSD/macOS grep support `--include`; the `find | xargs grep` form is the primary for maximum portability). Then the per-instance second pass: for every `[C]` field on a type that can have multiple instances, enumerate EVERY instance and confirm the field value on each — not just one match. A missing value on any instance = silent default = finding.
-
-*Deterministic — no adversarial prime. Per-component cadence: `{ "check": "field-consumption", "cadence": "per-round", "receiptId": "6/field-consumption" }`.*
-
-**Lens 7 — source↔spec↔model drift + Phase-2 extraction (LLM)**
-Emit the numbered Phase-2 flat-list of `M`'s source items with `[P]/[D]/[F]/[M]/[I]` counts (not only drift survivors — the FULL extraction). Flag drift between `M`'s primary SOURCE, governing spec, and current code shape. Both directions: source item → spec item AND spec item → source item. Either-side gap = FAIL.
-
-*Adversarial prime applies. Per-type scope.*
-
-### Inventory contract (full `spec-verification.md`-conformant payload)
-
-"Compact" describes `## 3b`'s document length, NOT the emitted inventory schema. Every lane EMITS its full structured inventory payload — not only survivors. The assembled artifact MUST carry all `spec-verification.md` REPORT fields:
-
-- **`[C]/[T]/[D]` per-field table** (from lens 6): every declared field, its status, consumers.
-- **Value-trace ledger** (from lens 5): source claim → spec → data → runtime, per numeric value, each hop grounded in a grep/Read.
-- **Phase-2 numbered bidirectional cross-reference** (from lens 7): source items ↔ spec items, both directions, with `[P]/[D]/[F]/[M]/[I]` counts and Phase-5 summary counts (source total, spec total, code-only count).
-- **Phase-0 provenance** (from the resolver, not from lanes): `{ type, sourceMaterialPaths[], governingSpecPath }` — written as the audit's mandatory source-identification section.
-
-The PARENT assembles from lane inventories + resolver Phase-0 provenance. Lanes 1–5, 7 = LLM (`model: sonnet`); lane 6 = deterministic. No severity scale.
-
-### Shared-field merge rule
-
-When N types share a field across per-type inventories, the merged assessment is `[C]` if consumed by ANY consumer, `[T]` if only test consumers across all, `[D]` only if dead across ALL types.
-
----
-
 ## 3c. The 5-lens `/3` finderSet
 
 <!-- The trailing period in `## 3c.` is intentional — the selftest awk lens-counter anchors on it (`## 3c\.`). Do not drop the dot when editing this heading. -->
 
 This is the named `/3` finderSet — the lenses the ENGINE runs **only at the checkpoint** (a commit-group / phase boundary, FIRED BY THE SKILL, never by the engine mid-task). It adapts the `/5` lenses (`## 3`) to **pre-commit, build-time** verification. It is **NOT** the per-task verify: the per-task skill stage runs only the deterministic lanes `{4,5}` + cheap gates (see `build/SKILL.md § The serial per-task loop` for the per-task cadence). `lensCount: 5`. Lenses are universal; concrete mechanisms (test command, source tree, consumer grep, diff-scan) are **supplied by the build skill** (the `build-gates` config key) — no language/framework-isms in the engine.
 
-**Lens-exclusion rationale (a `## 3c` reader sees why `lensCount` is 5 without leaving `## 3c`):** the set is deliberately smaller than `/5`'s 9 and `/4`'s 7. `/5`-only lenses are **N/A pre-commit** and owned downstream: full plan-execution completeness, cross-file SC/CIP reconciliation, committed-state/full-suite, and call-site entry-point reachability all require a committed state or a sprint-scale scope that `/3` (pre-commit, commit-group scope) does not have. `/4`'s per-type fan-out is also absent (`/3` verifies a commit-group, not a touched-TYPE set). These belong to `## 3b` (`/4`), `## 3` (`/5`), and the commit-time `commit-adversarial`+`commit-cold-reader` pair. The checkpoint LLM pass `{1,2,3}` is a deliberately modest **shift-left lighten-`/4` tripwire**, NOT a replication of `/4`'s or `/5`'s depth.
+**Lens-exclusion rationale (a `## 3c` reader sees why `lensCount` is 5 without leaving `## 3c`):** the set is deliberately smaller than `/5`'s 9. `/5`-only lenses are **N/A pre-commit** and owned downstream: full plan-execution completeness, cross-file SC/CIP reconciliation, committed-state/full-suite, and call-site entry-point reachability all require a committed state or a sprint-scale scope that `/3` (pre-commit, commit-group scope) does not have. These belong to `## 3` (`/5`), and the commit-time `commit-adversarial`+`commit-cold-reader` pair. The checkpoint LLM pass `{1,2,3}` is a deliberately modest **shift-left lighten-`/4` tripwire**, NOT a replication of `/4`'s or `/5`'s depth.
 
 **finderSet declaration (read by the engine's lens-structure generalization):**
 - `lensCount: 5`. The ENGINE runs this finderSet as a single 5-lens loop-until-dry **only at the checkpoint**, where all 5 are accounted-for per round — `{4,5}` run FRESH as deterministic pre-passes + `{1,2,3}` as LLM fan-out (exactly how `/5` runs `{6,8,9}` deterministic + `{1-5,7}` LLM in ONE finderSet). There is NO per-task engine invocation; a per-task run of only `{4,5}` could never cover the 5-lens set, so it would never be an engine round.
@@ -493,14 +414,14 @@ Does the commit-group leave mid-file TODOs, "mostly done" markers, dropped sub-b
 *Adversarial prime applies. Commit-group scope. Checkpoint engine loop ONLY.*
 
 **Lens 4 — Test-honesty (DETERMINISTIC)**
-Does each new/changed test catch a *real* bug, or is it tautological/unguarded/hardcoded-copy? **Where a seam exists:** source-assert + RED-on-revert. **Where no seam exists (inline logic):** deterministic **mutate-and-run** in a **throwaway worktree/temp copy** — never the primary tree (the engine never writes product files, and a primary-tree mutation would change `scopeHash`). Still passing after mutation = tautological. NOT an LLM "does this hit the seam?" judgment. **Identical mechanism to `## 3` lens 6 / `## 3b` lane 6** — mutate the inline logic in a temp copy, re-run the task's test, still-passing = tautological, clean up the temp; never the primary tree. *Note on "read-only":* the verifier stage is read-only with respect to product files; the throwaway worktree/temp copy (seeded from the primary tree, discarded after the run) is an internal instrument of the check, not a product artifact — the primary tree is never modified.
+Does each new/changed test catch a *real* bug, or is it tautological/unguarded/hardcoded-copy? **Where a seam exists:** source-assert + RED-on-revert. **Where no seam exists (inline logic):** deterministic **mutate-and-run** in a **throwaway worktree/temp copy** — never the primary tree (the engine never writes product files, and a primary-tree mutation would change `scopeHash`). Still passing after mutation = tautological. NOT an LLM "does this hit the seam?" judgment. **Identical mechanism to `## 3` lens 6** — mutate the inline logic in a temp copy, re-run the task's test, still-passing = tautological, clean up the temp; never the primary tree. *Note on "read-only":* the verifier stage is read-only with respect to product files; the throwaway worktree/temp copy (seeded from the primary tree, discarded after the run) is an internal instrument of the check, not a product artifact — the primary tree is never modified.
 
 **Mutation-target + cleanup guards (DETERMINISTIC, both required):** Before mutating, the check MUST verify the mutation target path is NOT a primary-tree path — compare the resolved target path prefix against the primary-tree root; a primary-tree match is a **lens-4 engine-error FAIL emitted before any mutation** (the check never mutates the primary tree, even by misconfiguration). After the mutate-and-run, the check MUST verify the temp copy/worktree was removed — `stat` the temp path; a still-present temp artifact is a **lens-4 cleanup FAIL emitted to the findings before any other lens runs in the same round** (a leaked temp copy inside the project tree would otherwise enter the `filesWritten[]` under-declaration scope for a later check). A mis-targeted mutation or a failed cleanup is a FAIL, never a silent pass.
 
 *Deterministic — no adversarial prime. Engine per-component cadence: `{ "check": "test-honesty", "cadence": "per-round", "receiptId": "4/test-honesty" }`. At the checkpoint the engine's receipt is keyed to the PRIMARY-tree `scopeHash`; the throwaway worktree is used only for the mutate-and-run. The skill ALSO runs this check per-task as a shift-left check — that per-task run is NOT carried forward as a receipt; the checkpoint engine re-runs it FRESH. The engine cadence value is `per-round`; "per-task" is the skill-layer execution, never an engine cadence value.*
 
 **Lens 5 — Data-model-consumer pre-flight (DETERMINISTIC)**
-The build skill's grep-every-consumer rule (`build/SKILL.md` § Procedure step 2 "Data model pre-flight"), promoted from producer self-advice to a **fresh-read deterministic check**: if this task adds/removes/renames/retypes/changes-the-default-of a field on a data model, grep EVERY consumer of that field name across the project's source + test trees (forward-slash include patterns; `tr -d '\r'` CRLF-tolerant; portable `find <src> <test> -name '*.<ext>' | xargs grep -l` form, `<src>`/`<test>`/`<ext>` supplied by the skill via `build-gates`). Confirm every matching consumer reads the same name with **no silent fallback** (`?? `/`|| `) substituting a default. A silent-fallback consumer of a changed field is a gap. **The task diff is the AUTHORITATIVE source of changed-field detection** (via the skill-supplied `diffScan` mechanism; `diffScan` is OPTIONAL — when it is ABSENT the detector falls back to the path-scoped diff grepped for field-shape changes, a generic language-agnostic superset-leaning detector that grep added/removed lines for field-shape tokens rather than silently assuming "no fields changed"): the producer's `changedFields[]` is a **declaration the verifier cross-checks** — a field-change evident in the diff but absent from `changedFields[]` is **itself a FAIL** (under-declaration). The skill greps consumers of the **union** of diff-detected and declared field names. This reuses the **deterministic consumer-grep mechanism** — the silent-fallback `?? `/`|| ` grep over every consumer, akin to `## 3b` lane-6's deterministic shape — **NOT** `## 3b` lane-2's LLM silent-fallback prompt (a `model: sonnet` judgment lane); `/3`'s lens 5 is DETERMINISTIC and runs the grep procedure. It is the per-task, shift-left twin of the silent-fallback check, caught at the task that changed the field, not at `/4`.
+The build skill's grep-every-consumer rule (`build/SKILL.md` § Procedure step 2 "Data model pre-flight"), promoted from producer self-advice to a **fresh-read deterministic check**: if this task adds/removes/renames/retypes/changes-the-default-of a field on a data model, grep EVERY consumer of that field name across the project's source + test trees (forward-slash include patterns; `tr -d '\r'` CRLF-tolerant; portable `find <src> <test> -name '*.<ext>' | xargs grep -l` form, `<src>`/`<test>`/`<ext>` supplied by the skill via `build-gates`). Confirm every matching consumer reads the same name with **no silent fallback** (`?? `/`|| `) substituting a default. A silent-fallback consumer of a changed field is a gap. **The task diff is the AUTHORITATIVE source of changed-field detection** (via the skill-supplied `diffScan` mechanism; `diffScan` is OPTIONAL — when it is ABSENT the detector falls back to the path-scoped diff grepped for field-shape changes, a generic language-agnostic superset-leaning detector that grep added/removed lines for field-shape tokens rather than silently assuming "no fields changed"): the producer's `changedFields[]` is a **declaration the verifier cross-checks** — a field-change evident in the diff but absent from `changedFields[]` is **itself a FAIL** (under-declaration). The skill greps consumers of the **union** of diff-detected and declared field names. This reuses the **deterministic consumer-grep mechanism** — the silent-fallback `?? `/`|| ` grep over every consumer, a deterministic shape — **NOT** an LLM silent-fallback prompt (a `model: sonnet` judgment lane); `/3`'s lens 5 is DETERMINISTIC and runs the grep procedure. It is the per-task, shift-left twin of the silent-fallback check, caught at the task that changed the field, not later at `/5`.
 
 *Deterministic — no adversarial prime. Engine per-component cadence: `{ "check": "consumer-preflight", "cadence": "per-round", "receiptId": "5/consumer-preflight" }`. The skill ALSO runs this per-task as a shift-left check; that per-task run is NOT carried forward as a receipt — the checkpoint engine re-runs it FRESH over the commit-group scope. The engine cadence value is `per-round`; "per-task" is the skill-layer execution, never an engine cadence value.*
 
@@ -658,7 +579,7 @@ Resolves the absent-vs-malformed ambiguity:
 
 (c) **Parse otherwise fails** → log + fallback bannered `config PARSE-FAIL`.
 
-Config keys (exact, from the shared naming contract): `workflows_enabled` (default `false`), `dryRounds` (alias K; floor 2), `maxRounds` (must be ≥ `dryRounds` — if `maxRounds < dryRounds`, CLEAN is unreachable; reject at parse), `budget` (rounds AND spend), `enabled-phases` (default `["/5"]`), `budgetGuard`, `fanoutTypeCap` (optional int, default 8; the maximum touched data-model TYPE count for `/4` Phase 2.5; absent → 8 without PARSE-FAIL), `build-gates` (optional nested object `{ src, test, ext, diffScan?, gates: [{name, cmd}] }` supplying the `/3` per-task verify mechanisms; absent → skill defaults, NO warning; malformed → graceful-default-WITH-warning; never PARSE-FAIL. Schema definition + parse-validation: `workflows-config.md ### Keys (schema)`). Config file path: `.claude/reference/workflows-config.md`.
+Config keys (exact, from the shared naming contract): `workflows_enabled` (default `false`), `dryRounds` (alias K; floor 2), `maxRounds` (must be ≥ `dryRounds` — if `maxRounds < dryRounds`, CLEAN is unreachable; reject at parse), `budget` (rounds AND spend), `enabled-phases` (default `["/5"]`), `budgetGuard`, `build-gates` (optional nested object `{ src, test, ext, diffScan?, gates: [{name, cmd}] }` supplying the `/3` per-task verify mechanisms; absent → skill defaults, NO warning; malformed → graceful-default-WITH-warning; never PARSE-FAIL. Schema definition + parse-validation: `workflows-config.md ### Keys (schema)`). Config file path: `.claude/reference/workflows-config.md`.
 
 ### 4.4 Mandatory path banner (MD-1)
 

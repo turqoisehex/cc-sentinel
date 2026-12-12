@@ -66,7 +66,7 @@ Handles: staging lock, diff capture, Sonnet dispatch, validation, retry, tests, 
 | Work | Type | Executed by |
 |------|------|-------------|
 | Check staged diff before commit | `commit-verification` | Parallel agents (read-only) |
-| Verify work product (verification squad — 5 Sonnet minimum + Codex interleaved) | `squad` | Parallel agents (read-only) |
+| Verify work product (verification squad — 6 roles; Sonnet R1-R2, Codex R3-R5) | `squad` | Parallel agents (read-only) |
 | Edit code, create files, run tests | `implementation` | One agent per task (full access) |
 
 ## Git Conflict Resolution

@@ -193,12 +193,12 @@ assert_stdout_empty() {
   fi
 }
 
-# Create a valid squad dir with all 5 agents passing
+# Create a valid squad dir with all 6 agents passing (default list)
 create_passing_squad() {
   local dir="$1" squad_name="${2:-squad_sonnet}"
   local squad_dir="$dir/verification_findings/$squad_name"
   mkdir -p "$squad_dir"
-  for agent in mechanical adversarial completeness dependency cold_reader; do
+  for agent in mechanical adversarial completeness dependency cold_reader fidelity; do
     echo "VERDICT: PASS" > "$squad_dir/$agent.md"
   done
 }
@@ -209,7 +209,7 @@ create_failing_squad() {
   local squad_dir="$dir/verification_findings/$squad_name"
   mkdir -p "$squad_dir"
   local i=0
-  for agent in mechanical adversarial completeness dependency cold_reader; do
+  for agent in mechanical adversarial completeness dependency cold_reader fidelity; do
     if (( i < fail_count )); then
       echo "VERDICT: FAIL" > "$squad_dir/$agent.md"
     else
@@ -362,6 +362,7 @@ echo "VERDICT: WARN (2 minor)" > "$WARN_SQUAD/adversarial.md"
 echo "VERDICT: PASS" > "$WARN_SQUAD/completeness.md"
 echo "VERDICT: WARN (1 minor)" > "$WARN_SQUAD/dependency.md"
 echo "VERDICT: PASS" > "$WARN_SQUAD/cold_reader.md"
+echo "VERDICT: WARN (1 minor)" > "$WARN_SQUAD/fidelity.md"
 INPUT=$(build_input "$PROJECT" "All work is complete and ready to ship.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
@@ -539,20 +540,20 @@ assert_exit 0 "exit 0"
 assert_stdout_empty "no block (VERIFICATION_BLOCKED counts as evidence)"
 teardown_temp
 
-# --- Test 10: Incomplete squad (3/5 pass) -> BLOCK with details ---
+# --- Test 10: Incomplete squad (3/6 pass) -> BLOCK with details ---
 echo ""
-echo "Test 10: Incomplete squad (3/5 pass) -> BLOCK"
+echo "Test 10: Incomplete squad (3/6 pass) -> BLOCK"
 setup_temp
 mkdir -p "$PROJECT"
 create_ct "$PROJECT" "IN PROGRESS"
 touch_now "$PROJECT/CURRENT_TASK.md"
-create_failing_squad "$PROJECT" "squad_sonnet" 2  # 2 fail, 3 pass
+create_failing_squad "$PROJECT" "squad_sonnet" 3  # 3 fail, 3 pass
 INPUT=$(build_input "$PROJECT" "Everything is done. Implementation complete.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 assert_stdout_contains '"decision".*"block"' "blocks (incomplete squad)"
 assert_stdout_contains "INCOMPLETE VERIFICATION SQUAD" "mentions incomplete squad"
-assert_stdout_contains "3/5" "shows pass count"
+assert_stdout_contains "3/6" "shows pass count"
 teardown_temp
 
 # --- Test 11: Channel scoping — ch1 squad doesn't satisfy ch10 ---
@@ -826,18 +827,18 @@ setup_temp
 mkdir -p "$PROJECT"
 create_ct "$PROJECT" "IN PROGRESS"
 touch_now "$PROJECT/CURRENT_TASK.md"
-# Create squad with only 3 of 5 agents (2 missing: dependency, cold_reader)
+# Create squad with only 3 of 6 agents (3 missing: dependency, cold_reader, fidelity)
 PARTIAL_SQUAD="$PROJECT/verification_findings/squad_sonnet"
 mkdir -p "$PARTIAL_SQUAD"
 echo "VERDICT: PASS" > "$PARTIAL_SQUAD/mechanical.md"
 echo "VERDICT: PASS" > "$PARTIAL_SQUAD/adversarial.md"
 echo "VERDICT: PASS" > "$PARTIAL_SQUAD/completeness.md"
-# dependency.md and cold_reader.md missing
+# dependency.md, cold_reader.md and fidelity.md missing
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 assert_stdout_contains "Missing:" "reports missing agents"
-assert_stdout_contains "3/5" "shows 3 of 5 passed"
+assert_stdout_contains "3/6" "shows 3 of 6 passed"
 teardown_temp
 
 echo ""
@@ -846,7 +847,7 @@ setup_temp
 mkdir -p "$PROJECT"
 create_ct "$PROJECT" "IN PROGRESS"
 touch_now "$PROJECT/CURRENT_TASK.md"
-# Create squad with all 5 present but 2 have FAIL verdicts
+# Create squad with all 6 present but 3 have FAIL verdicts
 FAIL_SQUAD="$PROJECT/verification_findings/squad_sonnet"
 mkdir -p "$FAIL_SQUAD"
 echo "VERDICT: PASS" > "$FAIL_SQUAD/mechanical.md"
@@ -854,11 +855,12 @@ echo "VERDICT: PASS" > "$FAIL_SQUAD/adversarial.md"
 echo "VERDICT: PASS" > "$FAIL_SQUAD/completeness.md"
 echo "VERDICT: FAIL (3 issues)" > "$FAIL_SQUAD/dependency.md"
 echo "VERDICT: FAIL (1 issue)" > "$FAIL_SQUAD/cold_reader.md"
+echo "VERDICT: FAIL (1 issue)" > "$FAIL_SQUAD/fidelity.md"
 INPUT=$(build_input "$PROJECT" "Everything is done. Implementation complete.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 assert_stdout_contains "Failed" "reports failed agents"
-assert_stdout_contains "3/5" "shows 3 of 5 passed"
+assert_stdout_contains "3/6" "shows 3 of 6 passed"
 teardown_temp
 
 # Note: the original Tests 28-29 (manifest-related) were renamed to the T_manifest_* series
@@ -893,7 +895,7 @@ MANI_SQUAD="$PROJECT/verification_findings/squad_sonnet"
 mkdir -p "$MANI_SQUAD"
 echo "VERDICT: PASS" > "$MANI_SQUAD/mechanical.md"
 echo "VERDICT: PASS" > "$MANI_SQUAD/cold_reader.md"
-printf '{"launched":["mechanical.md","cold_reader.md"],"reason":"docs only","timestamp":"2026-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
+printf '{"launched":["mechanical.md","cold_reader.md"],"reason":"docs only","timestamp":"2000-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
@@ -902,49 +904,49 @@ teardown_temp
 
 # --- Test T_manifest_invalid_json: invalid JSON in manifest.json -> falls through to default ---
 echo ""
-echo "Test T_manifest_invalid_json: invalid manifest.json -> falls through to default (all 5)"
+echo "Test T_manifest_invalid_json: invalid manifest.json -> falls through to default (all 6)"
 setup_temp
 mkdir -p "$PROJECT"
 create_ct "$PROJECT" "IN PROGRESS"
 touch_now "$PROJECT/CURRENT_TASK.md"
-# Create squad with all 5 agents (default), plus bad manifest
+# Create squad with all 6 agents (default), plus bad manifest
 create_passing_squad "$PROJECT" "squad_sonnet"
 printf '{invalid' > "$PROJECT/verification_findings/squad_sonnet/manifest.json"
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
-assert_stdout_empty "no block (invalid manifest falls back to default 5)"
+assert_stdout_empty "no block (invalid manifest falls back to default 6)"
 teardown_temp
 
 # --- Test T_manifest_empty: empty launched array -> falls through to default ---
 echo ""
-echo "Test T_manifest_empty: empty launched[] -> falls through to default (all 5)"
+echo "Test T_manifest_empty: empty launched[] -> falls through to default (all 6)"
 setup_temp
 mkdir -p "$PROJECT"
 create_ct "$PROJECT" "IN PROGRESS"
 touch_now "$PROJECT/CURRENT_TASK.md"
-# Create squad with all 5 agents, plus empty manifest
+# Create squad with all 6 agents, plus empty manifest
 create_passing_squad "$PROJECT" "squad_sonnet"
 printf '{"launched":[]}' > "$PROJECT/verification_findings/squad_sonnet/manifest.json"
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
-assert_stdout_empty "no block (empty launched falls back to default 5)"
+assert_stdout_empty "no block (empty launched falls back to default 6)"
 teardown_temp
 
-# --- Test T_manifest_absent: no manifest.json -> uses default 5 agents ---
+# --- Test T_manifest_absent: no manifest.json -> uses default 6 agents ---
 echo ""
-echo "Test T_manifest_absent: no manifest.json -> uses default 5 agents"
+echo "Test T_manifest_absent: no manifest.json -> uses default 6 agents"
 setup_temp
 mkdir -p "$PROJECT"
 create_ct "$PROJECT" "IN PROGRESS"
 touch_now "$PROJECT/CURRENT_TASK.md"
 create_passing_squad "$PROJECT" "squad_sonnet"
-# No manifest.json — just the 5 agent files
+# No manifest.json — just the 6 agent files
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
-assert_stdout_empty "no block (no manifest uses default 5)"
+assert_stdout_empty "no block (no manifest uses default 6)"
 teardown_temp
 
 # --- Test T_manifest_sonnet_prefixed_allow: sonnet_-prefixed manifest entries + matching files -> ALLOW ---
@@ -964,7 +966,7 @@ printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_adversarial.md"
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_completeness.md"
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_dependency.md"
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_cold_reader.md"
-printf '{"launched":["sonnet_mechanical.md","sonnet_adversarial.md","sonnet_completeness.md","sonnet_dependency.md","sonnet_cold_reader.md"],"reason":"sonnet prefix","timestamp":"2026-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
+printf '{"launched":["sonnet_mechanical.md","sonnet_adversarial.md","sonnet_completeness.md","sonnet_dependency.md","sonnet_cold_reader.md"],"reason":"sonnet prefix","timestamp":"2000-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
@@ -983,7 +985,7 @@ MANI_SQUAD="$PROJECT/verification_findings/squad_sonnet"
 mkdir -p "$MANI_SQUAD"
 # Manifest declares sonnet_-prefixed names; only the UNprefixed file is present
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/mechanical.md"
-printf '{"launched":["sonnet_mechanical.md","sonnet_adversarial.md","sonnet_completeness.md","sonnet_dependency.md","sonnet_cold_reader.md"],"reason":"sonnet prefix","timestamp":"2026-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
+printf '{"launched":["sonnet_mechanical.md","sonnet_adversarial.md","sonnet_completeness.md","sonnet_dependency.md","sonnet_cold_reader.md"],"reason":"sonnet prefix","timestamp":"2000-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
@@ -1006,7 +1008,7 @@ printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_adversarial.md"
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_completeness.md"
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_dependency.md"
 printf 'VERDICT: PASS\n' > "$MANI_SQUAD/sonnet_cold_reader.md"
-printf '{"launched":["mechanical.md","adversarial.md","completeness.md","dependency.md","cold_reader.md"],"reason":"unprefixed","timestamp":"2026-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
+printf '{"launched":["mechanical.md","adversarial.md","completeness.md","dependency.md","cold_reader.md"],"reason":"unprefixed","timestamp":"2000-01-01T00:00:00Z"}' > "$MANI_SQUAD/manifest.json"
 INPUT=$(build_input "$PROJECT" "All work is complete. Sprint done.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
@@ -1527,7 +1529,7 @@ echo "VERDICT: PASS" > "$PROJECT/verification_findings/commit_check.md"
 echo "VERDICT: PASS" > "$PROJECT/verification_findings/commit_cold_read.md"
 touch_now "$PROJECT/verification_findings/commit_check.md"
 touch_now "$PROJECT/verification_findings/commit_cold_read.md"
-# Stale partial squad — 2 of 5 agents pass
+# Stale partial squad — 3 of 6 agents pass
 create_failing_squad "$PROJECT" "squad_sonnet" 3
 INPUT=$(build_input "$PROJECT" "All work is done. Sprint complete.")
 run_hook "$INPUT"
@@ -2277,6 +2279,22 @@ INPUT=$(build_input "$PROJECT" "All work is done. Sprint complete.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 assert_stdout_contains "COMPLETION WITHOUT VERIFICATION" "missing commit_cold_read.md does not satisfy R1"
+teardown_temp
+
+# --- Test: Active Channels pipe-table row "IN PROGRESS" counts as active -> BLOCK ---
+echo ""
+echo "Test: pipe-table 'IN PROGRESS' row (no **Status:** line) + completion language + no squad -> BLOCK"
+setup_temp
+mkdir -p "$PROJECT"
+printf '# CURRENT TASK
+## Active Channels
+| 1 | Owner | IN PROGRESS -- building | CURRENT_TASK_ch1.md |
+' > "$PROJECT/CURRENT_TASK.md"
+touch_now "$PROJECT/CURRENT_TASK.md"
+INPUT=$(build_input "$PROJECT" "All tasks are done and the work is complete. What should we do next?")
+run_hook "$INPUT"
+assert_exit 0 "exit 0"
+assert_stdout_contains '"decision".*"block"' "pipe-table IN PROGRESS row treated as active"
 teardown_temp
 
 # ==================== SUMMARY ====================

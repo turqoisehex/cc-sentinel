@@ -385,7 +385,7 @@ streak_reset_and_exit() {  # arg1 = exit code (0 = CLEAN, 1 = ARTIFACTS_FOUND)
             if [ -n "$HOLDER_PID" ] && kill -0 "$HOLDER_PID" 2>/dev/null; then
               : # holder still alive, skip steal
             else
-              rmdir "$LOCKDIR" 2>/dev/null || :
+              rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null || :
               # Atomic-steal-and-acquire: immediately re-attempt mkdir in the same
               # iteration. The prior shape (rmdir then sleep then retry-mkdir) left
               # a window where a peer could mkdir between our rmdir and the next
@@ -418,7 +418,7 @@ streak_reset_and_exit() {  # arg1 = exit code (0 = CLEAN, 1 = ARTIFACTS_FOUND)
     if [ "$LOCK_HELD" = "1" ]; then
       : > "$STREAK_FILE" 2>/dev/null \
         || echo "WARN: streak file write failed at $STREAK_FILE — continuing without state update" >&2
-      rmdir "$LOCKDIR" 2>/dev/null || :
+      rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null || :
       LOCKDIR_OWNED=""  # Released; trap should not re-rmdir.
     else
       echo "WARN: lockdir $LOCKDIR could not be acquired after retries; skipping streak reset to avoid concurrent-write corruption. The streak counter remains at its previous value; if a prior transient incremented it, the next transient may trigger STOP one round earlier than expected. Symmetric with streak_increment_and_exit." >&2
@@ -481,7 +481,7 @@ streak_increment_and_exit() {  # increments streak; exit 2 on first transient, e
           if [ -n "$HOLDER_PID" ] && kill -0 "$HOLDER_PID" 2>/dev/null; then
             : # holder still alive, skip steal
           else
-            rmdir "$LOCKDIR" 2>/dev/null || :
+            rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null || :
             # Atomic-steal-and-acquire: immediately re-attempt mkdir in the same
             # iteration. Symmetric with streak_reset_and_exit's path; closes the
             # TOCTOU window between LOCK_AGE_RECHECK and rmdir where a peer could
@@ -530,7 +530,7 @@ streak_increment_and_exit() {  # increments streak; exit 2 on first transient, e
   if [ "$LOCK_HELD" = "1" ]; then
     echo "$STREAK" > "$STREAK_FILE" 2>/dev/null \
       || echo "WARN: streak file write failed at $STREAK_FILE — continuing without state update" >&2
-    rmdir "$LOCKDIR" 2>/dev/null || :
+    rm -f "$LOCKDIR/pid" 2>/dev/null; rmdir "$LOCKDIR" 2>/dev/null || :
     LOCKDIR_OWNED=""  # Released; trap should not re-rmdir.
   else
     echo "WARN: lockdir $LOCKDIR could not be acquired after retries; skipping streak write to avoid concurrent-write corruption. STOP enforcement may miss this round." >&2
@@ -726,7 +726,7 @@ TMP_STDERR="$(mktemp "${TMPDIR:-/tmp}/codex-postfix-stderr.XXXXXX")"
 # LOCKDIR_OWNED is set only after a successful `mkdir` (see streak helpers); the
 # trap rmdirs only when this process actually held the lock — preventing a
 # concurrent peer's freshly-acquired lockdir from being removed by our exit.
-trap 'rm -f "${TMP_PROMPT:-}" "${TMP_STDERR:-}" "${OUTPUT_TMP:-}"; [ -n "${LOCKDIR_OWNED:-}" ] && rmdir "${LOCKDIR_OWNED}" 2>/dev/null || :' EXIT INT TERM HUP
+trap 'rm -f "${TMP_PROMPT:-}" "${TMP_STDERR:-}" "${OUTPUT_TMP:-}"; [ -n "${LOCKDIR_OWNED:-}" ] && { rm -f "${LOCKDIR_OWNED}/pid" 2>/dev/null; rmdir "${LOCKDIR_OWNED}" 2>/dev/null; } || :' EXIT INT TERM HUP
 
 # Detect mktemp failure (TMPDIR full / unwritable). Without an explicit
 # check, `set -euo pipefail` doesn't catch the empty `$(...)` substitution.
@@ -934,7 +934,7 @@ echo "Running Codex integrity scan on $(basename "$SPEC_PATH")..." >&2
 # Pipe prompt via STDIN — `codex exec` reads from stdin when no positional prompt is
 # given. This sidesteps the Windows CreateProcess ~32K command-line limit; the
 # large specs at ~330 KB exceed the limit by 10x and would crash if passed
-# positionally. Empirically verified 2026-05-01: `codex exec` writes ONLY the agent's
+# positionally. Empirically verified: `codex exec` writes ONLY the agent's
 # final reply to stdout; banner, session metadata, model name, prompt echo, and token
 # count all go to stderr. So stdout -> $OUTPUT_PATH gives a clean findings file with
 # no diagnostic preamble, and stderr -> $TMP_STDERR is reserved for the rate-limit
@@ -948,14 +948,12 @@ echo "Running Codex integrity scan on $(basename "$SPEC_PATH")..." >&2
 # or codex's own non-zero exit. Without this, an operator debugging a flaky scan
 # cannot tell whether codex itself returned non-zero or whether the wrapper's
 # heuristics fired on a successful-but-malformed reply.
-# Model: this account's Codex CLI runs gpt-5.4, gpt-5.4-mini, and gpt-5.5. The
-# CLI's OWN historical default gpt-5.3-codex (and all '-codex' variants) was sunset
-# for ChatGPT accounts ~2026-06 and now HTTP-400s on a ChatGPT account ("not
-# supported when using Codex with a ChatGPT account") -> codex rc=1 -> the scan
-# returns VERDICT: TRANSIENT_NO_OUTPUT on EVERY run. So pass -m explicitly.
-# Default = gpt-5.5: the integrity scan is a mechanical convergent check, which is
-# gpt-5.5's strength; gpt-5.4 (the deliberate deep-read model) is reserved for the
-# /verify R2 squad. Override via the CODEX_MODEL env var if the account's model changes. (cc-sentinel BUG-2)
+# Model: pass -m explicitly. The Codex CLI's own default model may be one that a
+# ChatGPT account rejects (HTTP 400 "not supported when using Codex with a ChatGPT
+# account") -> codex rc=1 -> the scan returns VERDICT: TRANSIENT_NO_OUTPUT on EVERY run.
+# Default = gpt-5.5: the integrity scan is a mechanical convergent check. Set the
+# CODEX_MODEL env var to your account's best available Codex model (the same model
+# /verify uses via the manifest `codex_model` field). (cc-sentinel BUG-2)
 CODEX_MODEL="${CODEX_MODEL:-gpt-5.5}"
 set +e
 # Reasoning floor: -c expects a TOML value, so the string MUST be quoted. Match
@@ -981,7 +979,7 @@ else
 fi
 
 # ANSI escape strip on $TMP_STDERR — separate from CRLF strip, both are needed.
-# Empirically observed 2026-05-09: codex CLI's `exec` mode reformats prompt-echo
+# Empirically observed: codex CLI's `exec` mode reformats prompt-echo
 # lines on stderr with ANSI color codes (e.g., reverse-video `\x1B[7m...\x1B[0m`
 # for backtick-quoted spans). These embedded escapes break the `grep -vxFf`
 # byte-equal exclusion against the LF-only $TMP_PROMPT, surviving prompt-echo
@@ -1096,7 +1094,7 @@ fi
 # (expired/invalid/missing/required) or the standalone 401 token.
 AUTH_RE='401[[:space:][:punct:]]|please.{0,20}log.?in|token[[:space:][:punct:]]+(expired|invalid|missing|revoked)|invalid[[:space:][:punct:]]+credential|auth(entication)?[[:space:][:punct:]]+(failed|required|expired|missing)|not[[:space:][:punct:]]+authenticated'
 # Prompt-echo exclusion for auth detection. codex exec echoes the prompt to
-# stderr (verified 2026-05-01). When the prompt is a meta-spec that documents
+# stderr (verified empirically). When the prompt is a meta-spec that documents
 # auth failure modes — or any spec whose body literally contains tokens like
 # `auth-expired`, `401`, `token expired` (this wrapper's own .sh.draft is the
 # canonical case: it carries the AUTH_RE pattern and the diagnostic prose) —
@@ -1201,7 +1199,7 @@ else
 fi
 
 # Stream-routing soft assertion. The wrapper-contract documentation in Task 4 and
-# the empirical 2026-05-01 verification rely on `codex exec` routing ONLY the
+# the empirical verification rely on `codex exec` routing ONLY the
 # model reply to stdout. An earlier strict version exited 2 if the FIRST non-empty
 # line of $OUTPUT_PATH was not a VERDICT line. That was too brittle — Codex
 # occasionally emits a single benign preamble line (e.g., a model-name banner

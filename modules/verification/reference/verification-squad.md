@@ -2,7 +2,7 @@
 
 **Trigger:** Before ANY completion claim. Squad is the **default** — you must actively qualify for an exemption to skip it. If unsure, run it.
 
-### The Five Agents
+### The Six Agents
 
 Launch all applicable agents in parallel (`run_in_background: true`). Write to `squad_opus/` or `squad_sonnet/` (per session-bound dirs rule below).
 
@@ -13,18 +13,19 @@ Launch all applicable agents in parallel (`run_in_background: true`). Write to `
 | Completeness Scanner | `completeness.md` | Missing requirements, unassigned items, spec gaps, **empty-output silent failures** (compose/select returns empty, no handler). **Sequential batches of 7 for >20 items.** |
 | Dependency Tracer | `dependency.md` | **Missing migrations, silent default changes, untraced call sites** — every change traced one level out |
 | Cold Reader | `cold_reader.md` | **Semantic errors invisible to the author** — nonsense, broken/dead instructions, orphaned context, stale language, **end-to-end path breaks** (data contract mismatches across function boundaries). Reads with zero intent knowledge. |
+| Fidelity Tracer | `fidelity.md` | **Design intent not delivered** — "We designed X, with intention Y, and UX outcome Z. Does the code actually do that as written?" Traces each design item from the decisions, spec and approved wording through the code to what the person actually sees; also writes the field-consumption table for the data types in its slice. |
 
-Each agent MUST end with `VERDICT: PASS`, `VERDICT: WARN` + issue count, or `VERDICT: FAIL` + issue count. WARN indicates issues found but none severe enough to block — the commit gate treats WARN as passing.
+Each agent MUST start its report with `VERDICT: PASS`, `VERDICT: WARN` + issue count, or `VERDICT: FAIL` + issue count, and tag every finding with a severity (HIGH / MEDIUM / LOW / INFO, see Severity Calibration) and a suggested fix. FAIL = at least one HIGH; WARN = MEDIUM or LOW only; PASS = nothing above INFO. The commit gate treats WARN as passing; the round loop's stop rule uses the severities.
 
 Codex-adapted versions of each role prompt: `~/.claude/reference/codex-verification-prompts.md`
 
 ### Rules
 
-1. **All agents must PASS or WARN** before claiming completion. Any FAIL → fix issues → re-run only the failed agent(s).
+1. **Every finding is triaged by the parent before any fix** (REAL / FALSE POSITIVE / DESIGN QUESTION, per `/verify` Step 5). Every REAL finding above INFO is fixed. The next round re-runs only the role-slice pairs that had a REAL finding above INFO.
 2. **After fixing ANY agent FAIL, re-read ALL agent output files** before declaring the round resolved. Fixing one agent's issues does not resolve others — a different agent may have caught a separate problem in the same round. Never assume one fix covers all agents.
 3. **Missing VERDICT = FAIL.** If any agent output file lacks a `VERDICT:` line, treat it as FAIL. Re-read the full content and action all findings. Malformed output masks real issues.
-4. **Max 5 Sonnet rounds (interleaved with Codex when available) + 1 Opus closure round.** If any agent still FAILs after the cap: stop fixing. Write VERIFICATION_BLOCKED + remaining issues to CT and surface to user (per SKILL.md). Do not attempt further autonomous fixes — remaining issues likely require design judgment.
-5. **After all launched agents PASS or WARN:** Write `VERIFICATION_PASSED` + one-line summary to CURRENT_TASK.md. Note: this is documentation only — hooks do NOT accept it as enforcement evidence. Only actual squad files satisfy the commit gate.
+4. **Rounds: R1-R2 Sonnet, R3-R5 Codex (Sonnet when Codex is unavailable); no Opus round.** Stop after R3 when R3 has no REAL MEDIUM/HIGH finding (its LOWs are fixed without another round); otherwise continue to R4/R5 with the same check. If R5 produced any REAL MEDIUM/HIGH finding (its fix is unverified): stop fixing, write VERIFICATION_BLOCKED + remaining issues to CT and surface to user (per SKILL.md).
+5. **When the round loop ends (stop rule):** Write `VERIFICATION_PASSED` + one-line summary to CURRENT_TASK.md. Note: this is documentation only — hooks do NOT accept it as enforcement evidence. Only actual squad files satisfy the commit gate.
 6. **Squad files are ephemeral.** Gitignored. The commit hook cleans only COMPLETED squad directories (all expected files with VERDICT: PASS or WARN) after successful commit. In-progress or failed directories from other sessions are left untouched.
 7. **Replaces ad-hoc verification.** No extra agents unless Squad flags areas needing deeper investigation.
 8. **Hook-enforced.** The commit hook blocks non-exempt commits without all PASS/WARN in `squad_*/`. Use `--skip-squad` for WIP only.
@@ -51,27 +52,32 @@ Everything else → Squad required. The commit hook hard-blocks non-exempt files
 - **WORK_PRODUCT**: File(s) produced
 - **SOURCE_SPEC**: Authoritative spec (e.g., `docs/api-spec.md`) or user's original request. **Never CURRENT_TASK.md alone** — it's the model's interpretation, not the requirement.
 - **SCOPE_SUMMARY**: One sentence
+- **DESIGN_SOURCES** (fidelity role): decision log, approved wording, UX/design docs.
+- **SEVERITY**: paste the "Severity Calibration" section below into EVERY agent prompt. Every Summary line starts with `[HIGH]`, `[MEDIUM]`, `[LOW]` or `[INFO]` and ends with `— fix: <one-line suggested fix>`.
 - **SQUAD_DIR**: `squad_opus/` or `squad_sonnet/`. Channeled: `squad_chN_opus/` or `squad_chN_sonnet/`. Replace in all prompts below. The commit hook cleans on all-PASS/WARN commit.
 
 ## Severity Calibration (applies to all agents)
 
-When deciding FAIL / WARN / INFO, optimize for implementer cost:
+Tag every finding with one severity. Optimize for the cost to the person using the software and to the implementer:
 
-- **FAIL** = would cause wrong code to ship, or renders a task unimplementable.
-- **WARN** = implementer would have to guess or re-verify before acting.
-- **INFO** = cosmetic, narrative, or redundantly-verifiable discrepancies.
+- **HIGH** = wrong behaviour reaches a person, data/privacy/security harm, data loss, or the task is unimplementable. (Makes the verdict FAIL.)
+- **MEDIUM** = a real defect with a workaround, a misleading message, or the implementer would have to guess before acting. (Makes the verdict WARN; forces another round under the stop rule.)
+- **LOW** = a minor but real defect: stale doc sentence, missing test for working code, small inconsistency. (WARN; fixed, but never forces another round on its own.)
+- **INFO** = cosmetic, narrative, or redundantly-verifiable discrepancies. (Deferrable.)
+
+Every finding above INFO also carries a **suggested fix** (one or two lines).
 
 Line-number citations are **INFO** (not WARN) when ANY of these hold:
 1. A nearby identifier or string-literal grep anchor lets the reader re-locate the target by name.
 2. The citation is marked approximate (`~L9737`, "around line X", "pre-insertion").
 3. The citation is informational (navigation breadcrumb, not an AC grep target).
 
-Line numbers ARE **WARN/FAIL** when:
+Line numbers ARE **LOW or higher** when:
 1. They appear inside an acceptance-criteria grep command (stale line breaks the AC).
 2. They are the ONLY navigation breadcrumb and the file is large enough that readers cannot scan.
 3. The drift is >100 lines (implementer will be in the wrong function, not the wrong spot).
 
-When in doubt between WARN and INFO → INFO. WARN triggers another verification round; only raise WARN when the implementer would genuinely struggle without the fix.
+When in doubt between LOW and INFO → INFO. When in doubt between MEDIUM and LOW → LOW: only MEDIUM/HIGH force another round, so reserve them for defects a person or implementer would genuinely hit.
 
 ### Durable-artifact citations — the drift treadmill
 
@@ -79,7 +85,7 @@ When a verifier finding points at a stale line reference *inside a durable artif
 
 Instead:
 - Fix instruction = replace `file:L\d+` with a symbolic address per `.claude/reference/audit-pointer-rules.md`.
-- Severity = WARN (real drift to fix) on the citation-format class; each re-flag at a different line number is the SAME finding, not a new one.
+- Severity = LOW (real drift to fix) on the citation-format class; each re-flag at a different line number is the SAME finding, not a new one.
 
 Rule of thumb: if two consecutive verification rounds flag line-ref staleness in the same artifact, the next fix must strip line numbers from that artifact, not update them. See `audit-pointer-rules.md` for the forbidden surfaces, symbolic-address formats, and rationale.
 
@@ -110,7 +116,7 @@ SCOPE: [paste one-sentence scope]
    - Names/constants: Grep `src/` or `lib/` for exact string.
    - Counts: actually count (grep + wc, or read and count).
    - Line refs: INFO by default. Promote to WARN only if (a) the line is inside an AC grep command, (b) it is the sole navigation breadcrumb in a large file, OR (c) the drift is >100 lines (reader lands in the wrong function). When raising above INFO, cite the grep anchor the reader would actually use instead of the line number.
-   - **Method/API calls: find the DEFINITION** (not usage). Verify parameters (names, types, count), return type. External libs: context7 MCP or grep the language-specific package cache (`.pub-cache/`, `node_modules/`, `site-packages/`, `.cargo/`, `pkg/mod/`).
+   - **Method/API calls: find the DEFINITION** (not usage). Verify parameters (names, types, count), return type. External libs: context7 MCP or grep `.pub-cache/`.
    - **Enum/constant values: verify actual value**, not just name exists. Count members. Read definitions.
 
 4. Mark: `[V]` VERIFIED, `[X]` UNVERIFIED (searched: [where], closest: [match]), `[~]` APPROXIMATE (differs how).
@@ -152,7 +158,7 @@ Claimed, found, searched
 - Verify every instance updated — not just the ones the work product mentions
 - Check implementation matches surrounding code style (naming, structure, error handling)
 
-**Step 10 — Pre-commit diff scan (requires sprint-pipeline module if installed; otherwise use project-specific commit review):**
+**Step 10 — Pre-commit diff scan (step numbers reference `.claude/reference/spec-verification.md`):**
 - Review staged changes for out-of-scope file modifications
 - Flag any file changed that is not mentioned in the work product or task scope
 
@@ -479,7 +485,7 @@ SCOPE: [paste one-sentence scope]
 4. For CODE files: What does each function ACTUALLY do (not what comments say)? Flag comment-code mismatches. Check: default values sensible without caller context? Error messages accurate?
 
 5. **End-to-end path trace (for code changes):**
-   - Pick ONE user-visible path that the work product touches (e.g., "user clicks Submit → confirmation displays"). Trace it from UI interaction to final screen.
+   - Pick ONE user-visible path that the work product touches (e.g., "user taps Surprise Me → session plays"). Trace it from UI tap to final screen.
    - Name every function called and every data value passed at each boundary.
    - At each handoff, verify: does the caller's output type/shape/field names match the callee's expected input? Flag any point where the data contract between caller and callee doesn't match (field name mismatch, value set mismatch, type mismatch, missing null check).
    - Mark: `[PATH_OK]` traced clean, `[PATH_BREAK]` contract mismatch at boundary (cite caller → callee, expected vs actual).
@@ -487,21 +493,21 @@ SCOPE: [paste one-sentence scope]
 
 6. **UX Journey Trace (MANDATORY when work product includes presentation/domain/engine code)**
 
-   When the work product includes ANY file under a presentation layer (e.g., `src/ui/`, `src/views/`, `lib/presentation/`), domain layer (e.g., `src/domain/`, `lib/domain/`), or files that implement user-facing behavior (engines, state machines, controllers, providers that drive UI), walk the user journey step by step:
+   When the work product includes ANY file under a presentation layer (e.g., `src/ui/`, `src/views/`, `app/views/`), domain layer (e.g., `src/domain/`, `app/models/`), or files that implement user-facing behavior (engines, state machines, controllers, providers that drive UI), walk the user journey step by step:
 
    **6a. Identify the entry point.** How does the user arrive at this feature? What screen, what tap, what navigation path?
 
    **6b. Walk each interaction step in user time.** At each step:
-   - What is on screen right now? Read the component/view tree — trace the render path from the entry point.
+   - What is on screen right now? Read the widget tree.
    - What can the user tap? Trace each button's handler. Connected or dead?
    - What audio is playing?
    - What happens when this step ends? Trace the completion condition.
 
    **6c. Walk the seams:**
-   - Step → step: advancement trigger, cleanup, next load
+   - Exercise → exercise: advancement trigger, cleanup, next load
    - Round → round: counter increment, UI reset
    - Pause → resume: state preservation, timer restart vs continue
-   - Flow completion: final screen, navigation, state persistence
+   - Session completion: final screen, navigation, session recording
    - Background → foreground (only if work product handles lifecycle)
 
    **6d. Hunt for silent nothing:**
@@ -520,8 +526,8 @@ SCOPE: [paste one-sentence scope]
    | Button visible but handler disconnected/null | FAIL | User sees affordance, taps it, nothing happens. Broken trust. |
    | Timer/counter never starts or never completes | FAIL | Feature hangs indefinitely with no user escape. |
    | State machine advances but UI doesn't update | FAIL | Silent nothing — user stares at stale screen. |
-   | Step ends but next doesn't load | FAIL | Flow dead-ends. User must force-quit. |
-   | Audio/animation continues after feature ends | WARN | Confusing but feature still completes. |
+   | Exercise ends but next doesn't load | FAIL | Session dead-ends. User must force-quit. |
+   | Audio continues after feature ends | WARN | Confusing but feature still completes. |
    | Counter counts wrong direction | WARN | Disorienting but user can still finish. |
    | Pause/resume loses partial progress | WARN | Frustrating but recoverable by restarting. |
    | Missing completion screen | LOW | Feature works; polish gap only. |
@@ -574,10 +580,107 @@ VERDICT is PASS only if Total issues = 0 AND no `[PATH_BREAK]` findings. A `[PAT
 
 ---
 
+## Agent 6: Fidelity Tracer
+
+Output: `verification_findings/SQUAD_DIR/fidelity.md`
+
+```
+CONSTRAINT: You are READ-ONLY. Use only Read, Glob, Grep, and Bash (read-only commands only — no write, delete, or modify operations). Do not use Write, Edit, or MultiEdit. Your job is to find problems, not fix them.
+
+WORK PRODUCT: [paste path(s) — this slice]
+SOURCE SPEC: [paste path(s) — the spec sections governing this slice]
+DESIGN SOURCES: [paste path(s) — decision log, approved wording, UX/design docs]
+SCOPE: [paste one-sentence scope]
+
+### The job
+
+One question, for every design item in scope: **"We designed X, with intention Y, and UX outcome Z. Does the code actually DO that, as written?"** The seven hunts below are how you answer it. Run every hunt; record each one even when it finds nothing.
+
+### Step 1 — Build the design list (before reading code)
+
+From the design sources and the governing spec sections, list every design item this work product is responsible for:
+- **X** — what was designed: a behaviour, rule, screen, message, setting or stored value.
+- **Y** — the intention: why. Quote the decision or spec words.
+- **Z** — the outcome for the person: what they see, receive or can do. Quote approved wording where it exists.
+
+Precedence when sources disagree: the later decision beats older spec text; owner-approved wording beats drafts; the spec beats the plan.
+
+### Step 2 — The seven hunts
+
+Work item by item, starting from the design list. Never wander the code without an item in hand.
+
+- **H1 Drift.** Do the decisions, spec, plan, approved wording and code all say the same thing? Any disagreement is a finding; name the out-of-date side (the code, or the doc that needs correcting).
+- **H2 Requirement without code.** Find the runtime component that delivers each requirement. If there is none, it is `[MISSING]`. Verbs like "shows", "sends" or "refuses" in non-UI sections still need code that shows, sends or refuses.
+- **H3 Value traced end to end.** Follow each key value (setting, stored field, approved text, date, count, address) from where it enters to what the person sees. Check every step that can change it: defaults, clamps, casts, formatting, time zones, truncation, escaping. The value that arrives must be the designed value.
+- **H4 Broken wiring.** A value written, queued, scheduled or configured in one place must reach the place that uses it. Check:
+  - key and option names match exactly;
+  - handlers, hooks, routes and scheduled jobs are registered;
+  - every event fired is listened to;
+  - the variant passed is the one the consumer expects.
+- **H5 Silent defaults.** On each traced path, inspect every `??`, `?:`, `||`, cast of a maybe-missing value, default argument, `get_option(..., default)`, empty or swallowing `catch`, and fallback branch. Ask: would this hide a wiring gap, bad data or a failure from the person or staff instead of surfacing it? A hiding default is a finding unless a test or decision proves it intended.
+- **H6 Stored but never read.** For every declared field, column or setting of the data types in scope:
+  - mark `[C]` if runtime code reads it (cite the reader), `[T]` if only tests read it, `[D]` if nothing reads it;
+  - any `[D]` or `[T]` field is a finding: `[MISSING]` (at least MEDIUM) if the design relies on it, otherwise LOW with the fix "wire it, delete it, or reserve it in SC" (a field reserved by an SC forward-schema entry is resolved: cite the SC id in the Reader column);
+  - for each `[C]` field on a type with many instances (per-item configs, per-round overrides, list or map entries), check the value on EVERY instance: a missing value that falls back to a default, or one that differs from the spec, is a finding.
+- **H7 Missing tests.** Each designed behaviour needs a test that would FAIL if the behaviour broke. The test must assert the behaviour, not a constant or a mock's echo. A behaviour with no such test is `[UNTESTED]`: LOW, or MEDIUM where a break would reach a person.
+
+### Step 3 — Classify, rate, suggest
+
+- **Status** of each item: `[OK]`, `[DRIFT]` (the code does something else), `[MISSING]` (nothing delivers it), `[PARTIAL]` (some cases or paths only), `[EXTRA]` (the code does what the design rules out) or `[UNTESTED]`.
+- **Severity** HIGH / MEDIUM / LOW / INFO per the severity scale. An outcome a person would see or be harmed by is at least MEDIUM.
+- Every item that is not `[OK]` and every unresolved `[D]`/`[T]` field is at least LOW.
+- **Suggested fix:** one or two lines.
+
+### Efficiency rules (they make you sharper, not shallower)
+
+- Grep first, then read only the matched range plus enough context to be sure. Open a whole file only when the item needs it.
+- Stop a trace at the first PROVEN break, record it, and move to the next item. One break per path is enough for the fixer.
+- One defect = one finding, even if it affects several items. List all of them in that finding.
+- A claim needs your own read of the cited code. Cite only what you opened yourself; never infer behaviour from a name.
+- Report outcomes, not style: no naming, refactoring or taste.
+
+Write via atomic protocol: `.tmp` then `mv -f` to final path.
+
+```
+VERDICT: PASS | WARN (N issues) | FAIL (N issues)
+Work product: [paths] | Design sources: [paths] | Design items: N
+
+## Summary (parent reads THIS section only)
+1. [HIGH|MEDIUM|LOW] [DRIFT|MISSING|PARTIAL|EXTRA|UNTESTED|D|T] H<n> One-line — file :: symbol — fix: <suggested fix>
+
+---
+## Detail (parent reads ONLY for judgment on specific finding)
+### Finding 1: [title]
+X / Y / Z (quoted sources), the hunt that found it, observed code path with citations, why it differs
+
+## Intent Trace
+| # | X (designed) | Y (intention) | Z (expected outcome) | Code path (file :: symbol) | Observed | Status |
+
+## Hunt Coverage
+| Hunt | Items checked | Findings (Summary numbers) |
+| H1 Drift | | |
+| H2 Requirement without code | | |
+| H3 Value traced end to end | | |
+| H4 Broken wiring | | |
+| H5 Silent defaults | | |
+| H6 Stored but never read | | |
+| H7 Missing tests | | |
+
+## Field Consumption
+| Type | Field | Status [C]/[T]/[D] | Reader (file :: symbol) | Instances checked |
+```
+
+Cite code in the tables with symbolic addresses (`file.ext :: Class::method`), never line numbers: they feed durable audit artifacts.
+
+VERDICT follows the severity rule (FAIL if any HIGH, WARN if any MEDIUM or LOW, PASS otherwise). Do not write the output until every Intent Trace row has a status and every Hunt Coverage row is filled.
+```
+
+---
+
 ## After All Launched Agents Complete
 
 1. Read **every** launched agent output file
 2. For each file: confirm it contains a `VERDICT:` line. Missing VERDICT → treat as FAIL, re-read full content, action all findings.
-3. If ALL PASS or WARN: write `VERIFICATION_PASSED` + one-line summary to CURRENT_TASK.md (documentation only — hooks do NOT accept this as enforcement evidence; only the actual squad files satisfy the commit gate)
-4. If ANY FAIL: fix the issues, **then re-read ALL agent outputs** (not just the failed agent's), then re-run ONLY the failed agent(s). A fix for one agent's finding does not resolve findings from other agents.
+3. Triage every finding (REAL / FALSE POSITIVE / DESIGN QUESTION) per `/verify` Step 5, fix every REAL finding above INFO, **then re-read ALL agent outputs** of the round before moving on. A fix for one agent's finding does not resolve findings from other agents.
+4. Apply the stop rule (`/verify` Default mode). When the loop ends: write `VERIFICATION_PASSED` + one-line summary to CURRENT_TASK.md (documentation only — hooks do NOT accept this as enforcement evidence; only the actual squad files satisfy the commit gate).
 5. Squad files (e.g., `squad_opus/`, `squad_sonnet/`, `squad_chN_sonnet/`) are cleaned up automatically by the commit hook after a successful commit

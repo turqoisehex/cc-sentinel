@@ -102,7 +102,7 @@ create_squad_evidence() {
   local prefix="${1:-squad_run1}"
   local dir="verification_findings/${prefix}"
   mkdir -p "$dir"
-  for agent in mechanical.md adversarial.md completeness.md dependency.md cold_reader.md; do
+  for agent in mechanical.md adversarial.md completeness.md dependency.md cold_reader.md fidelity.md; do
     printf 'VERDICT: PASS\n' > "$dir/$agent"
   done
 }
@@ -314,7 +314,7 @@ setup_repo
 stage_code_file "src/index.ts" "console.log('hi')"
 HASH=$(get_staged_hash)
 create_agent_evidence "$HASH"
-# Create squad dir with one FAIL verdict (all 5 agents present, one fails)
+# Create squad dir with one FAIL verdict (all 6 agents present, one fails)
 mkdir -p "verification_findings/squad_fail1"
 for agent in mechanical.md adversarial.md completeness.md dependency.md; do
   printf 'VERDICT: PASS\n' > "verification_findings/squad_fail1/$agent"
@@ -353,6 +353,7 @@ printf 'VERDICT: WARN\n' > "verification_findings/squad_warnmix/adversarial.md"
 printf 'VERDICT: PASS\n' > "verification_findings/squad_warnmix/completeness.md"
 printf 'VERDICT: WARN\n' > "verification_findings/squad_warnmix/dependency.md"
 printf 'VERDICT: PASS\n' > "verification_findings/squad_warnmix/cold_reader.md"
+printf 'VERDICT: PASS\n' > "verification_findings/squad_warnmix/fidelity.md"
 run_hook --internal --skip-tests --local-verify -m "squad warn"
 assert_exit 0 "exits 0 with WARN verdicts"
 teardown_repo
@@ -616,7 +617,7 @@ setup_repo
 stage_code_file "partial.sh" "echo partial"
 HASH=$(get_staged_hash)
 create_agent_evidence "$HASH"
-# Create squad dir with only 4 of 5 agents (missing dependency.md)
+# Create squad dir with only 4 of 6 agents (missing dependency.md)
 mkdir -p "verification_findings/squad_partial"
 for agent in mechanical.md adversarial.md completeness.md cold_reader.md; do
   printf 'VERDICT: PASS\n' > "verification_findings/squad_partial/$agent"
@@ -668,7 +669,7 @@ setup_repo
 stage_code_file "src/broken.sh" "echo broken"
 HASH=$(get_staged_hash)
 create_agent_evidence "$HASH"
-# Create squad with all 5 agents (default)
+# Create squad with all 6 agents (default)
 create_squad_evidence "squad_manifest_bad"
 # Add an invalid manifest.json
 printf '{invalid\n' > "verification_findings/squad_manifest_bad/manifest.json"
@@ -689,9 +690,9 @@ run_hook --internal --skip-tests --local-verify -m "empty manifest"
 assert_exit 0 "exits 0 (empty launched array falls back to default 5)"
 teardown_repo
 
-# --- Test 33: no manifest.json -> uses default 5 agents ---
+# --- Test 33: no manifest.json -> uses default 6 agents ---
 echo ""
-echo "Test 33: no manifest.json -> uses default 5 agents"
+echo "Test 33: no manifest.json -> uses default 6 agents"
 setup_repo
 stage_code_file "src/default.sh" "echo default"
 HASH=$(get_staged_hash)

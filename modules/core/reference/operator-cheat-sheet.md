@@ -78,10 +78,11 @@ Each channel pair is isolated: Opus N dispatches to `_pending_sonnet/chN/`, Sonn
 | File | Purpose |
 |------|---------|
 | `CURRENT_TASK.md` | Session state — read first after every compaction |
-| `CLAUDE.md` + `.claude/rules/` | Always-loaded rules |
+| `CLAUDE.md` | Always-loaded rules |
+| `.claude/rules/*.md` | Loaded at session start; a rule file with a `paths:` frontmatter loads only when matching files are touched |
 | `.claude/skills/*/SKILL.md` | Model-callable skills (require YAML frontmatter: `name`, `description`) |
 | `.claude/commands/` | Legacy slash commands (pre-v1.1; migrated to skills/) |
-| `.claude/agents/` | Agent definitions (no YAML frontmatter) |
+| `.claude/agents/` | Agent definitions (require YAML frontmatter: `name`, `description`; optional `tools`, `model`) |
 | `.claude/reference/` | On-demand docs |
 | `verification_findings/` | Ephemeral squad/agent output (gitignored) |
 
@@ -93,7 +94,7 @@ Each channel pair is isolated: Opus N dispatches to `_pending_sonnet/chN/`, Sonn
 |------|---------|
 | **TaskCreate** | Claude Code's built-in task tracking tool. Commands use "TaskCreate every step" to mean: create a checklist of tasks and mark them in_progress → completed as you go. |
 | **CT** | CURRENT_TASK.md — the session state file. |
-| **Squad** | The verification squad — 5 Sonnet agents (baseline) + 5 Codex agents (interleaved when Codex available) + 5 Opus agents (closure). Invoked via `/verify`. |
+| **Squad** | The verification squad — 6 role agents (mechanical, adversarial, completeness, dependency, cold reader, fidelity) per slice, in rounds: R1-R2 Sonnet, R3-R5 Codex; stops after R3 when no real MEDIUM/HIGH remains; no Opus round. Invoked via `/verify`. |
 
 ---
 
