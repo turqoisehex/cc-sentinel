@@ -96,8 +96,10 @@ done
 SHARED_ACTIVE="false"
 if grep -qiE '\*\*Status:\*\*[[:space:]]*IN PROGRESS' "$PROJECT_DIR/CURRENT_TASK.md" 2>/dev/null; then
   SHARED_ACTIVE="true"
+elif grep -qiE '^\|\s*[0-9]+\s*\|.*\|\s*IN PROGRESS' "$PROJECT_DIR/CURRENT_TASK.md" 2>/dev/null; then
+  # Active Channels pipe-table row: | N | Owner | IN PROGRESS -- ... | CT file |
+  SHARED_ACTIVE="true"
 fi
-
 # Build orientation message
 if [[ -n "$ACTIVE_CHANNELS" ]] || [[ "$SHARED_ACTIVE" == "true" ]]; then
   MSG="SESSION START: Active work detected. Read CURRENT_TASK.md first."
@@ -110,7 +112,7 @@ if [[ -n "$ACTIVE_CHANNELS" ]] || [[ "$SHARED_ACTIVE" == "true" ]]; then
   MSG="${MSG}Resume from where the previous session left off."
   # Escape for JSON
   MSG_ESCAPED=$(printf '%s' "$MSG" | jq -Rs '.' | tr -d '\r')
-  echo "{\"additionalContext\": ${MSG_ESCAPED}}"
+  echo "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": ${MSG_ESCAPED}}}"
 fi
 
 exit 0

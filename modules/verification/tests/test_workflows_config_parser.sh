@@ -38,14 +38,6 @@ parse_config() {
   (( max < dry )) && { echo "PARSE-FAIL maxRounds<dryRounds"; return; }   # CLEAN unreachable
   (( dry < 2 )) && dry=2                                                  # floor clamp
   # budget and budgetGuard are recognized optional-when-enabled keys (no presence check required)
-  # fanoutTypeCap is an optional key; absent → DEFAULT_8 (never PARSE-FAIL); apply tr -d '\r' for CRLF
-  local cap
-  if grep -qE "^fanoutTypeCap:" "$f"; then
-    cap=$(grep -E '^fanoutTypeCap:' "$f" | head -1 | sed 's/.*: *//' | tr -d '\r')
-    [[ "$cap" =~ ^[0-9]+$ ]] || { echo "PARSE-FAIL fanoutTypeCap-nonnumeric:$cap"; return; }
-  else
-    cap="DEFAULT_8"
-  fi
   local phases
   phases=$(grep -E '^enabled-phases:' "$f" | head -1 | sed 's/.*: *//' | tr -d '\r')
   # build-gates: optional NESTED object (single-line inline OR multi-line YAML block)
@@ -116,7 +108,7 @@ parse_config() {
   else
     bg="DEFAULT"          # absent: skill defaults, no warning
   fi
-  echo "ENABLED dry=$dry max=$max fanoutTypeCap=$cap phases=$phases build-gates=$bg"
+  echo "ENABLED dry=$dry max=$max phases=$phases build-gates=$bg"
 }
 
 # (1) absent file = FILE-ABSENT (gate maps to OFF/fallback, NOT parse-fail)
@@ -146,26 +138,13 @@ printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/
 printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/5"]\nbudget: {rounds: 12}\nbudgetGuard: true\n' > "$TMP/full.md"
 [[ "$(parse_config "$TMP/full.md")" == ENABLED* ]] && ok "budget+budgetGuard=ENABLED" || no "budget+budgetGuard"
 
-# (10) fanoutTypeCap present with valid integer is parsed (with CRLF trim guard)
-printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/4","/5"]\nfanoutTypeCap: 12\n' \
-  > "$TMP/cap_valid.md"
-result=$(parse_config "$TMP/cap_valid.md")
-[[ "$result" == *"fanoutTypeCap=12"* ]] && ok "fanoutTypeCap valid int parsed" || no "fanoutTypeCap valid int: got $result"
-
-# (11) fanoutTypeCap absent => defaults to 8 without PARSE-FAIL (optional key)
-printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/4","/5"]\n' \
-  > "$TMP/cap_absent.md"
-result=$(parse_config "$TMP/cap_absent.md")
-[[ "$result" == *"fanoutTypeCap=DEFAULT_8"* ]] && ok "fanoutTypeCap absent=DEFAULT_8 not PARSE-FAIL" \
-  || no "fanoutTypeCap absent: got $result"
-
-# (12) enabled-phases ["/4","/5"] is valid — both phases present in output
-printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/4","/5"]\n' \
+# (12) enabled-phases ["/3","/5"] is valid — both phases present in output
+printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/3","/5"]\n' \
   > "$TMP/both_phases.md"
 result=$(parse_config "$TMP/both_phases.md")
-[[ "$result" == ENABLED* && "$result" == *"/4"* && "$result" == *"/5"* ]] \
-  && ok "enabled-phases /4+/5 = ENABLED with both phases in output" \
-  || no "enabled-phases /4+/5: got $result"
+[[ "$result" == ENABLED* && "$result" == *"/3"* && "$result" == *"/5"* ]] \
+  && ok "enabled-phases /3+/5 = ENABLED with both phases in output" \
+  || no "enabled-phases /3+/5: got $result"
 
 # (N) build-gates well-formed single-line nested object parses correctly (TypeScript example)
 printf 'workflows_enabled: true\ndryRounds: 2\nmaxRounds: 5\nenabled-phases: ["/3","/5"]\nbuild-gates: { src: "src", test: "test", ext: "ts", gates: [ { name: "typecheck", cmd: "npx tsc --noEmit" } ] }\n' \

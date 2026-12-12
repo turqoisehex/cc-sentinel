@@ -167,8 +167,8 @@ INPUT=$(build_agent_input "Explore" "Search for patterns")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 TOTAL=$((TOTAL + 1))
-if echo "$LAST_STDOUT" | jq -e '.additionalContext' >/dev/null 2>&1; then
-  echo -e "  ${GREEN}PASS${NC}: output is valid JSON with additionalContext"
+if echo "$LAST_STDOUT" | jq -e '.hookSpecificOutput | select(.hookEventName == "PreToolUse") | .additionalContext' >/dev/null 2>&1; then
+  echo -e "  ${GREEN}PASS${NC}: output is a PreToolUse hookSpecificOutput envelope with additionalContext"
   PASS=$((PASS + 1))
 else
   echo -e "  ${RED}FAIL${NC}: output is not valid JSON"

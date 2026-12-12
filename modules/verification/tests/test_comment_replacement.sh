@@ -36,6 +36,7 @@ echo "--- T1: Code replaced with comments ---"
 INPUT='{"tool_name":"Edit","tool_input":{"file_path":"src/main.py","old_string":"def process():\n    data = fetch()\n    return transform(data)","new_string":"# TODO: implement process function\n# This was removed for now"}}'
 OUTPUT=$(echo "$INPUT" | bash "$HOOK_SCRIPT" 2>/dev/null)
 assert_contains "T1: warns about replacement" "additionalContext" "$OUTPUT"
+assert_contains "T1: PostToolUse hookSpecificOutput envelope" "\"hookEventName\": \"PostToolUse\"" "$OUTPUT"
 
 # T2: Normal code edit → no warning
 echo "--- T2: Normal code edit ---"

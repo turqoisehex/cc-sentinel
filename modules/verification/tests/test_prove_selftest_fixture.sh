@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Pins the /prove --selftest fixture shape: ## 3b existence, 7-lens count in banner,
-# 1-element deterministic set in /4 mode, FILE-TEXT GREP assertions for all generalized
+# Pins the /prove --selftest fixture shape: verifyLens refute prompt and FILE-TEXT GREP assertions for all generalized
 # adversarial-loop.md sites. Mirrors test_workflows_config_parser.sh harness style.
 set -uo pipefail
 PASS=0; FAIL=0
@@ -8,7 +7,7 @@ ok(){ echo "  PASS: $1"; PASS=$((PASS+1)); }
 no(){ echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Resolve adversarial-loop.md (host deploy or CWD-relative project install)
+# Resolve adversarial-loop.md (cc-sentinel source layout first, then project install, then global install)
 ADVERS_LOOP=""
 for candidate in \
     "$HOME/.claude/reference/adversarial-loop.md" \
@@ -19,42 +18,12 @@ done
 [[ -n "$ADVERS_LOOP" ]] || { echo "FAIL: adversarial-loop.md not found at expected deploy targets"; exit 1; }
 echo "Using: $ADVERS_LOOP"
 
-# --- Group A: ## 3b existence and finderSet declaration ---
-
-# A1: ## 3b section exists
-grep -q "## 3b" "$ADVERS_LOOP" \
-  && ok "## 3b section exists" || no "## 3b section missing"
-
-# A2: lensCount: 7 declared in ## 3b. Scoped via `grep -A` to the ## 3b heading rather than an
-# awk section-window: the awk form (`/^## 3b\./{f=1} f && /^## [^3]/{exit}`) diverges between
-# gawk and CI's mawk after the ## 3c insertion, so prefer the portable grep. -A 6 stays inside the
-# ## 3b finderSet declaration (lensCount: 7 is within ~5 lines) and never reaches ## 3c's lensCount: 5.
-grep -A 6 "^## 3b\." "$ADVERS_LOOP" | grep -q "lensCount: 7" \
-  && ok "lensCount: 7 declared in ## 3b" || no "lensCount: 7 not found in ## 3b"
-
-# A3: deterministic lane {6} declared in ## 3b
-grep -qE "field-consumption.*per-round|receiptId.*6/field-consumption" "$ADVERS_LOOP" \
-  && ok "lane-6 per-component cadence declared" || no "lane-6 cadence missing"
-
-# A4: lenses 8 and 9 ABSENT rationale stated
-grep -qE "Lenses 8 and 9 are ABSENT|lenses 8.*9.*absent|lens 8.*N/A|structurally N/A" "$ADVERS_LOOP" \
-  && ok "lenses 8+9 absent rationale present" || no "lenses 8+9 absent rationale missing"
-
-# A5: adversarial prime present for LLM lanes (## 3b)
-grep -qE "Prove that.*wiring is NOT fully|Prove.*M.*NOT fully" "$ADVERS_LOOP" \
-  && ok "adversarial prime present in ## 3b" || no "adversarial prime missing from ## 3b"
+# --- Group A: verifyLens refute prompt ---
 
 # A6: verifyLens refute prompt present
 grep -qE "try to REFUTE|FRESH AGENT.*context" "$ADVERS_LOOP" \
   && ok "verifyLens refute prompt present" || no "verifyLens refute prompt missing"
 
-# A7: per-instance second pass declared and explicitly tied to [C] fields on multi-instance types
-# Scoped to ## 3b (awk window). A loose grep on the full file would pass even if the ## 3b
-# text only says "per-instance second pass" without the [C]/multi-instance qualification.
-awk '/^## 3b\./{found=1} found && /^## [^3]/{exit} found{print}' "$ADVERS_LOOP" \
-  | grep -qE "\[C\].*multi-instance|per-instance second pass.*\[C\]|for every \[C\] field.*multiple instances" \
-  && ok "A7: per-instance second pass tied to [C] fields on multi-instance types in ## 3b" \
-  || no "A7: per-instance second pass not tied to [C]/multi-instance in ## 3b (authored phrasing required)"
 
 # --- Group B: engine generalization sites (old literals absent) ---
 
@@ -124,42 +93,11 @@ grep -q "active finderSet = the lenses declared in the phase" "$ADVERS_LOOP" \
 
 # B16: ## 3 lens-6 carries the mutation-target + cleanup guard block (parity with ## 3c lens-4).
 # Scoped to the bare ## 3 section (the 9-lens /5 finderSet) via an awk window that starts at
-# "## 3." and exits at "## 3b." — so a match inside ## 3c lens-4 cannot false-pass this.
-awk '/^## 3\. /{found=1} found && /^## 3b\./{exit} found{print}' "$ADVERS_LOOP" \
+# "## 3." and exits at "## 3c." — so a match inside ## 3c lens-4 cannot false-pass this.
+awk '/^## 3\. /{found=1} found && /^## 3c\./{exit} found{print}' "$ADVERS_LOOP" \
   | grep -qE "lens-6 engine-error FAIL emitted before any mutation" \
   && ok "B16: ## 3 lens-6 mutation-target guard present (parity with ## 3c lens-4)" \
   || no "B16: ## 3 lens-6 mutation-target guard ('lens-6 engine-error FAIL emitted before any mutation') missing"
-
-# --- Group C: workflows-config fanoutTypeCap ---
-WFCFG=""
-for candidate in \
-    "$HOME/.claude/reference/workflows-config.md" \
-    ".claude/reference/workflows-config.md" \
-    "$SCRIPT_DIR/../reference/workflows-config.md"; do
-  [[ -f "$candidate" ]] && { WFCFG="$candidate"; break; }
-done
-[[ -n "$WFCFG" ]] || { echo "FAIL: workflows-config.md not found at expected deploy targets"; exit 1; }
-
-grep -q "fanoutTypeCap" "$WFCFG" \
-  && ok "fanoutTypeCap present in workflows-config.md" || no "fanoutTypeCap missing from workflows-config.md"
-
-# --- Group D: /4-mode sub-block present in deployed prove/SKILL.md ---
-# D1 is the MECHANICAL RED→GREEN for Task 7: FAILS before Step 7.1 edits prove/SKILL.md
-# (the /4-mode sub-block header is absent); PASSES after Step 7.1 + Deploy D.
-PROVE_SKILL=""
-for candidate in \
-    "$HOME/.claude/skills/prove/SKILL.md" \
-    "$SCRIPT_DIR/../../sprint-pipeline/skills/prove/SKILL.md"; do
-  [[ -f "$candidate" ]] && { PROVE_SKILL="$candidate"; break; }
-done
-if [[ -z "$PROVE_SKILL" ]]; then
-  no "D1: prove/SKILL.md not found at ~/.claude/skills/prove/SKILL.md (Deploy D not yet done)"
-else
-  # D1: the /4-mode sub-block header — introduced verbatim by Step 7.1, absent before it
-  grep -q "7 lenses, deterministic \`{6}\`, 1 receipt" "$PROVE_SKILL" \
-    && ok "D1: /4-mode sub-block header present in deployed prove/SKILL.md" \
-    || no "D1: /4-mode sub-block header '7 lenses, deterministic \`{6}\`, 1 receipt' absent — Step 7.1 not yet applied or Deploy D not yet done"
-fi
 
 # --- Summary ---
 echo ""

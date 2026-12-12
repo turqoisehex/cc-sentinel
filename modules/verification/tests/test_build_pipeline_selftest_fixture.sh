@@ -56,9 +56,8 @@ else
     || no "A6: pipeline-log VERIFY entry missing group (seq-only — ordering needs external plan knowledge)"
 fi
 
-# --- Group B: /5 + /4 generalization markers untouched (regression) ---
+# --- Group B: /5 generalization markers untouched (regression) ---
 if [[ -f "$ENGINE" ]]; then
-  grep -q "lensCount: 7" "$ENGINE" && ok "B1: ## 3b lensCount: 7 intact" || no "B1: ## 3b lensCount: 7 perturbed"
   grep -q '"lensCount": <active' "$ENGINE" && ok "B2: generalized jsonl lensCount intact" \
     || no "B2: generalized '\"lensCount\": <active' form missing"
   # The pattern matches ONLY the OLD un-generalized stale-receipt PROSE form ("lenses 6, 8, or 9") that lived

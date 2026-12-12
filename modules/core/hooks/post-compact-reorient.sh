@@ -74,4 +74,4 @@ fi
 # Escape for JSON using jq
 MSG_ESCAPED=$(printf '%s' "$MSG" | jq -Rs '.' | tr -d '\r')
 
-echo "{\"additionalContext\": ${MSG_ESCAPED}}"
+echo "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": ${MSG_ESCAPED}}}"

@@ -37,7 +37,7 @@ build_write_input() {
 {
   "tool_name": "Write",
   "tool_input": {
-    "file_path": "/tmp/test_file.md",
+    "file_path": "/tmp/CURRENT_TASK.md",
     "content": $content_json
   }
 }
@@ -53,7 +53,7 @@ build_edit_input() {
 {
   "tool_name": "Edit",
   "tool_input": {
-    "file_path": "/tmp/test_file.md",
+    "file_path": "/tmp/CURRENT_TASK.md",
     "old_string": "old text",
     "new_string": $ns_json
   }
@@ -83,8 +83,8 @@ build_multiedit_input() {
   "tool_name": "MultiEdit",
   "tool_input": {
     "edits": [
-      {"file_path": "/tmp/f1.md", "old_string": "a", "new_string": $ns_json},
-      {"file_path": "/tmp/f2.md", "old_string": "b", "new_string": "clean text"}
+      {"file_path": "/tmp/CURRENT_TASK.md", "old_string": "a", "new_string": $ns_json},
+      {"file_path": "/tmp/HANDOFF.md", "old_string": "b", "new_string": "clean text"}
     ]
   }
 }
@@ -267,8 +267,8 @@ INPUT=$(build_write_input "This can wait for a future sprint.")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 TOTAL=$((TOTAL + 1))
-if echo "$LAST_STDOUT" | jq -e '.additionalContext' >/dev/null 2>&1; then
-  echo -e "  ${GREEN}PASS${NC}: output is valid JSON with additionalContext key"
+if echo "$LAST_STDOUT" | jq -e '.hookSpecificOutput | select(.hookEventName == "PreToolUse") | .additionalContext' >/dev/null 2>&1; then
+  echo -e "  ${GREEN}PASS${NC}: output is a PreToolUse hookSpecificOutput envelope with additionalContext"
   PASS=$((PASS + 1))
 else
   echo -e "  ${RED}FAIL${NC}: output is not valid JSON"

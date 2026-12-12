@@ -53,7 +53,7 @@ if [[ "$TOOL" == "Edit" ]]; then
   if check_replacement "$OLD" "$NEW"; then
     MSG="You appear to have replaced code with a comment placeholder. This is almost never correct. Restore the original code and integrate your changes properly."
     MSG_ESCAPED=$(printf '%s' "$MSG" | jq -Rs '.' | tr -d '\r')
-    echo "{\"additionalContext\": ${MSG_ESCAPED}}"
+    echo "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": ${MSG_ESCAPED}}}"
     exit 0
   fi
 elif [[ "$TOOL" == "MultiEdit" ]]; then
@@ -69,7 +69,7 @@ elif [[ "$TOOL" == "MultiEdit" ]]; then
     if check_replacement "$OLD" "$NEW"; then
       MSG="You appear to have replaced code with a comment placeholder in edit $((i+1)) of a MultiEdit. This is almost never correct. Restore the original code and integrate your changes properly."
       MSG_ESCAPED=$(printf '%s' "$MSG" | jq -Rs '.' | tr -d '\r')
-      echo "{\"additionalContext\": ${MSG_ESCAPED}}"
+      echo "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": ${MSG_ESCAPED}}}"
       exit 0
     fi
   done

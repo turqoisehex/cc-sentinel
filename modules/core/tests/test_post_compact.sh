@@ -264,7 +264,7 @@ INPUT=$(build_session_input "compact")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 # Extract the additionalContext string and check for line 30 and absence of line 31
-CONTEXT_STR=$(echo "$LAST_STDOUT" | jq -r '.additionalContext // ""' 2>/dev/null)
+CONTEXT_STR=$(echo "$LAST_STDOUT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
 TOTAL=$((TOTAL + 1))
 if echo "$CONTEXT_STR" | grep -q "Line 30 of CLAUDE" 2>/dev/null; then
   echo -e "  ${GREEN}PASS${NC}: line 30 is present"
@@ -321,7 +321,7 @@ create_claude_md "$PROJECT"
 INPUT=$(build_session_input "compact")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
-assert_json_has_key "additionalContext" "additionalContext key present"
+assert_json_has_key "hookSpecificOutput.additionalContext" "additionalContext key present"
 teardown_temp
 
 # --- Test 11: Empty source field -> treated as non-compact, exits silently ---
@@ -444,7 +444,7 @@ assert_exit 0 "exit 0"
 assert_stdout_not_contains "CLAUDE\\.md.*first 30 lines" "no CLAUDE.md section"
 assert_stdout_not_contains "CURRENT_TASK" "no CT section"
 assert_stdout_contains "Look for state files" "generic fallback instruction"
-assert_json_has_key "additionalContext" "JSON structure correct for fallback"
+assert_json_has_key "hookSpecificOutput.additionalContext" "JSON structure correct for fallback"
 teardown_temp
 
 # --- Test 20: Missing .source key in JSON -> silent exit ---
@@ -504,7 +504,7 @@ INPUT=$(build_session_input "compact")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 assert_json_valid "CLAUDE-only path produces valid JSON"
-assert_json_has_key "additionalContext" "additionalContext in CLAUDE-only path"
+assert_json_has_key "hookSpecificOutput.additionalContext" "additionalContext in CLAUDE-only path"
 teardown_temp
 
 # ==================== SUMMARY ====================

@@ -237,14 +237,28 @@ INPUT=$(build_input "$PROJECT")
 run_hook "$INPUT"
 assert_exit 0 "exit 0"
 TOTAL=$((TOTAL + 1))
-if echo "$LAST_STDOUT" | jq -e '.additionalContext' >/dev/null 2>&1; then
-  echo -e "  ${GREEN}PASS${NC}: output is valid JSON with additionalContext"
+if echo "$LAST_STDOUT" | jq -e '.hookSpecificOutput | select(.hookEventName == "SessionStart") | .additionalContext' >/dev/null 2>&1; then
+  echo -e "  ${GREEN}PASS${NC}: output is a SessionStart hookSpecificOutput envelope with additionalContext"
   PASS=$((PASS + 1))
 else
   echo -e "  ${RED}FAIL${NC}: output is not valid JSON or missing additionalContext"
   echo "    stdout: $LAST_STDOUT"
   FAIL=$((FAIL + 1))
 fi
+teardown_temp
+
+# --- Test 9b: Active Channels pipe-table row counts as active work ---
+echo ""
+echo "Test 9b: Pipe-table 'IN PROGRESS' row (no **Status:** line) -> active work detected"
+setup_temp
+printf '# CURRENT TASK
+## Active Channels
+| 1 | Owner | IN PROGRESS -- building | CURRENT_TASK_ch1.md |
+' > "$PROJECT/CURRENT_TASK.md"
+INPUT=$(build_input "$PROJECT")
+run_hook "$INPUT"
+assert_exit 0 "exit 0"
+assert_stdout_contains "Active work detected" "pipe-table IN PROGRESS row treated as active"
 teardown_temp
 
 # --- Test 10: Stale pending cleanup ---
