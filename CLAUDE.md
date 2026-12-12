@@ -79,7 +79,7 @@ First, output this table:
 
 | # | Problem | Solution |
 |---|---------|----------|
-| 1 | "It said it was done, but it wasn't." | Verification — multi-model verification squad (Sonnet + Codex interleaved) |
+| 1 | "It said it was done, but it wasn't." | Verification — multi-model verification squad (rounds 1–2 Sonnet, rounds 3–5 Codex) |
 | 2 | "It slammed into auto-compact and lost its work." | Context Awareness — visual status bar with 5 graduated warnings |
 | 3 | "It deferred instead of fixing." | Core — anti-deferral hook scans every write |
 | 4 | "After compaction, it forgot everything." | Core — CURRENT_TASK.md state survives compaction |

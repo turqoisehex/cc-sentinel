@@ -63,6 +63,7 @@ HOOKS=(
   auto-format.sh comment-replacement.sh file-protection.sh
   post-compact-reorient.sh pre-compact-state-save.sh safe-commit.sh
   session-orient.sh stop-task-check.sh flash-notification.sh flash.ps1
+  opus-agent-gate.sh terminology-check.sh
 )
 
 SCRIPTS=(
@@ -92,7 +93,9 @@ TEMPLATES=(
 
 TOOLS=(spawn.py spawn.json)
 
-AGENTS=("sonnet-implementer.md" "sonnet-verifier.md" "commit-adversarial.md" "commit-cold-reader.md")
+AGENTS=("sonnet-implementer.md" "sonnet-verifier.md" "commit-adversarial.md" "commit-cold-reader.md"
+        "verify-mechanical.md" "verify-adversarial.md" "verify-completeness.md"
+        "verify-dependency.md" "verify-cold_reader.md" "verify-fidelity.md")
 
 RULES=(design-invariants.md plugin-auto-invoke.md terminology.md)
 
@@ -192,6 +195,7 @@ sentinel_hook_patterns = [
     "hooks/auto-checkpoint", "hooks/auto-format", "hooks/comment-replacement",
     "hooks/file-protection", "hooks/safe-commit", "hooks/stop-task-check",
     "hooks/flash-notification", "hooks/flash.ps1",
+    "hooks/opus-agent-gate", "hooks/terminology-check",
     "scripts/channel_commit", "scripts/wait_for_results", "scripts/wait_for_work",
     "scripts/heartbeat_watcher",
     "cc-context-awareness/context-awareness",

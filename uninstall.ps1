@@ -37,7 +37,8 @@ $Hooks = @(
     "agent-file-reminder.sh", "anti-deferral.sh", "auto-checkpoint.sh",
     "auto-format.sh", "comment-replacement.sh", "file-protection.sh",
     "post-compact-reorient.sh", "pre-compact-state-save.sh", "safe-commit.sh",
-    "session-orient.sh", "stop-task-check.sh", "flash-notification.sh", "flash.ps1"
+    "session-orient.sh", "stop-task-check.sh", "flash-notification.sh", "flash.ps1",
+    "opus-agent-gate.sh", "terminology-check.sh"
 )
 $Scripts = @("channel_commit.sh", "codex-verify-agent.sh", "codex-postfix-scan.sh", "heartbeat_watcher.sh", "wait_for_results.sh", "wait_for_work.sh")
 $Skills = @(
@@ -49,7 +50,9 @@ $Skills = @(
 $Reference = @("adversarial-loop.md","audit-pointer-rules.md","channel-routing.md","codex-postfix-prompt.md","codex-verification-prompts.md","commit-protocol.md","operator-cheat-sheet.md","spec-verification.md","verification-behavior.md","verification-squad.md","workflows-config.md")
 $Templates = @("channel-template.md","current-task-template.md","design-invariants.md","plugin-auto-invoke.md","terminology.md")
 $Tools = @("spawn.py", "spawn.json")
-$Agents = @("sonnet-implementer.md","sonnet-verifier.md","commit-adversarial.md","commit-cold-reader.md")
+$Agents = @("sonnet-implementer.md","sonnet-verifier.md","commit-adversarial.md","commit-cold-reader.md",
+    "verify-mechanical.md","verify-adversarial.md","verify-completeness.md",
+    "verify-dependency.md","verify-cold_reader.md","verify-fidelity.md")
 $Rules = @("design-invariants.md","plugin-auto-invoke.md","terminology.md")
 $Config = @("protected-files.txt","sensitive-patterns.txt",".cc-sentinel-installed","install-report.md")
 
@@ -129,6 +132,7 @@ if (Test-Path $SettingsFile) {
             "auto-checkpoint","auto-format","comment-replacement",
             "file-protection","safe-commit","stop-task-check",
             "flash-notification","flash.ps1",
+            "opus-agent-gate","terminology-check",
             "channel_commit","wait_for_results","wait_for_work",
             "heartbeat_watcher","context-awareness"
         )

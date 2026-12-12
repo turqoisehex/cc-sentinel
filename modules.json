@@ -13,7 +13,9 @@
           "pre-compact-state-save.sh",
           "post-compact-reorient.sh",
           "agent-file-reminder.sh",
-          "auto-checkpoint.sh"
+          "auto-checkpoint.sh",
+          "opus-agent-gate.sh",
+          "terminology-check.sh"
         ],
         "skills": [
           "cleanup",
@@ -39,7 +41,11 @@
           "test_agent_file_reminder.sh",
           "test_pre_compact.sh",
           "test_post_compact.sh",
-          "test_auto_checkpoint.sh"
+          "test_auto_checkpoint.sh",
+          "test_opus_agent_gate.sh",
+          "test_hook_envelopes.sh",
+          "test_agent_frontmatter.sh",
+          "test_anti_deferral_scope.sh"
         ]
       },
       "settings_merge": {
@@ -56,6 +62,26 @@
                 {
                   "type": "command",
                   "command": "bash .claude/hooks/agent-file-reminder.sh",
+                  "timeout": 5
+                }
+              ]
+            },
+            {
+              "matcher": "Agent",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "bash .claude/hooks/opus-agent-gate.sh",
+                  "timeout": 5
+                }
+              ]
+            },
+            {
+              "matcher": "Write|Edit|MultiEdit",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "bash .claude/hooks/terminology-check.sh",
                   "timeout": 5
                 }
               ]
@@ -183,7 +209,7 @@
     },
     "verification": {
       "name": "Verification",
-      "description": "Multi-agent /verify squad (5 Sonnet, or interleaved Sonnet + Codex + Opus closure), adversarial self-check, completion gate",
+      "description": "Multi-agent /verify squad (6 roles incl. fidelity; Sonnet rounds, then Codex rounds when available; stop rule after R3), adversarial self-check, completion gate",
       "required": false,
       "dependencies": [
         "core"
@@ -198,6 +224,14 @@
         "scripts": [
           "codex-verify-agent.sh",
           "codex-postfix-scan.sh"
+        ],
+        "agents": [
+          "verify-mechanical.md",
+          "verify-adversarial.md",
+          "verify-completeness.md",
+          "verify-dependency.md",
+          "verify-cold_reader.md",
+          "verify-fidelity.md"
         ],
         "reference": [
           "verification-squad.md",

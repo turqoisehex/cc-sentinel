@@ -14,7 +14,7 @@ Claude Code is powerful out of the box. But long, autonomous sessions surface re
 |---|---|---|---|
 | **Context loss** | After compaction, Claude forgets what it was doing, repeats work, or contradicts earlier decisions | Hours of wasted compute, inconsistent output | Pre-compact hook saves state; post-compact hook restores it. Sessions survive compaction. |
 | **Work deferral** | Claude writes "TODO: implement later" or "will add in next step" and never returns | Incomplete features shipped as "done" | Anti-deferral hook detects deferral language in every file write and warns immediately. |
-| **False completion** | Claude claims a task is done without verifying | Bugs discovered in production, not development | Stop hook blocks completion claims without verification squad evidence on disk. Multi-model interleaved verification (Sonnet + Codex) catches bugs no single model finds alone. |
+| **False completion** | Claude claims a task is done without verifying | Bugs discovered in production, not development | Stop hook blocks completion claims without verification squad evidence on disk. Multi-model verification (rounds 1–2 on Sonnet, rounds 3–5 on Codex) catches bugs no single model finds alone. |
 | **Governance drift** | Claude edits its own rules, CLAUDE.md, or config files mid-session | Guardrails silently disabled | File-protection hook blocks writes to protected files. Override requires explicit authorization marker. |
 | **Silent compaction** | Context window fills with no warning; state is lost before it can be saved | Unrecoverable mid-task failure | Visual status bar + 5 graduated warnings at 50/65/75/85/92%. |
 | **Commit quality** | Large diffs committed without review; tests skipped; formatting inconsistent | Technical debt accumulates per-session | Code commits gated: two adversarial agents review the diff, tests auto-run, formatter auto-runs. Doc-only and config changes pass through lightweight checks. |
@@ -31,7 +31,7 @@ Claude Code: I see this is a Python/Django project with pytest. Here's what I re
 
   [x] Core (required) -- context loss prevention, anti-deferral, state management
   [x] Context Awareness -- visual context meter in your status bar
-  [ ] Verification -- multi-model verification squad (Sonnet + Codex interleaved)
+  [ ] Verification -- multi-model verification squad (6 roles, Sonnet + Codex rounds)
   [x] Commit Enforcement -- test gating, auto-format, diff review
   [ ] Sprint Pipeline -- structured /1 through /5 workflow
   [x] Governance Protection -- protect CLAUDE.md and config from mid-session edits
@@ -54,7 +54,7 @@ If Claude Code can do it, cc-sentinel can govern it.
 
 cc-sentinel is installed through a guided conversation in Claude Code. The install protocol lives in [`CLAUDE.md`](CLAUDE.md) inside this repo — clone first, then Claude Code reads it and follows its 9-step script. **Do not** follow the README to install; use it to understand what gets installed.
 
-**Prerequisites:** Node.js, Git, jq, and Python 3 (Unix/macOS always; Windows only if using Sprint Pipeline's `/spawn` command). macOS also needs GNU coreutils for `timeout` (used by verification scanning). Optional: [OpenAI Codex CLI](https://github.com/openai/codex) for interleaved multi-model verification (requires OpenAI Plus, Pro, Team, or API key). See [Platform Setup](#platform-setup) for one-command install per platform.
+**Prerequisites:** Node.js, Git, jq, and Python 3 (Unix/macOS always; Windows only if using Sprint Pipeline's `/spawn` command). macOS also needs GNU coreutils for `timeout` (used by verification scanning). Optional: [OpenAI Codex CLI](https://github.com/openai/codex) for the Codex verification rounds (rounds 3–5) (requires OpenAI Plus, Pro, Team, or API key). See [Platform Setup](#platform-setup) for one-command install per platform.
 
 **In any Claude Code session, type:**
 
@@ -78,6 +78,8 @@ Prevents the three most common failure modes: context loss, work deferral, and a
 | `post-compact-reorient.sh` | SessionStart (compact) | After compaction, re-injects task state so Claude can resume without re-reading files. |
 | `agent-file-reminder.sh` | PreToolUse | Reminds agents to write results to files, not just return them in memory (which is lost after the agent exits). |
 | `auto-checkpoint.sh` | Stop, PreCompact | Saves work-in-progress as git stash snapshots when a session ends or context compacts, preventing silent work loss. |
+| `opus-agent-gate.sh` | PreToolUse (`Agent`) | Asks for your approval before a subagent runs on anything other than Sonnet or Haiku (Opus subagents cost several times more). For Sonnet-by-default subagents, also set `"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}` in your settings.json -- the installer does not write `env` entries. |
+| `terminology-check.sh` | PreToolUse (Write/Edit) | When you edit a `.md` file and your terminology watchlist (`.claude/rules/terminology.md`) has real entries, reminds Claude to check the text against it. Silent while the file is still the unfilled template. |
 
 Also includes:
 - **CURRENT_TASK.md template** -- structured state file that survives compaction
@@ -108,10 +110,11 @@ Auto-detects terminal Unicode support. Falls back to ASCII (`#`/`-`) when the lo
 
 ### Verification
 
-Multi-model verification squad that independently audits work before any completion claim. Supports two architectures:
+Multi-model verification squad that independently audits work before any completion claim. Six role agents, each with a different adversarial perspective, run in rounds:
 
-- **Sonnet-only (5 agents):** Default when Codex CLI is not installed. Five Claude Sonnet agents with different adversarial perspectives run in parallel.
-- **Interleaved (Sonnet + Codex):** When OpenAI Codex CLI is available, runs 5 Sonnet + 5 Codex + conditional Sonnet re-validation + Opus closure. Architecturally diverse models find different classes of bugs -- issues one model misses, the other catches.
+- **R1-R2 (Sonnet):** all six roles on every slice of the work product, then only the role-slice pairs that had a real finding above INFO.
+- **R3-R5 (Codex, when the OpenAI Codex CLI is available; Sonnet otherwise):** only the still-flagged pairs, on the Codex model set in the manifest `codex_model` field. Architecturally diverse models find different classes of bugs.
+- **Stop rule:** the loop stops after R3 when R3 has no real MEDIUM/HIGH finding; otherwise R4/R5 run, and a real MEDIUM/HIGH left after R5 blocks completion. The parent triages every finding (real / false positive / design question) before any fix.
 
 | Agent | What It Catches |
 |---|---|
@@ -120,17 +123,9 @@ Multi-model verification squad that independently audits work before any complet
 | **Completeness Scanner** | Missing requirements, unassigned items, spec gaps |
 | **Dependency Tracer** | Missing migrations, untraced call sites, silent default changes |
 | **Cold Reader** | Semantic errors invisible to the author -- reads with zero context |
+| **Fidelity Tracer** | Design intent that never reached the user: traces decisions and approved wording through spec, plan and code to what the person actually gets |
 
-**Interleaved procedure (when Codex is available):**
-
-```
-R1: 5 Sonnet agents (baseline sweep) → fix
-R2: 5 Codex agents (cross-architecture sweep on post-fix content) → fix
-R3: Sonnet re-validation (flagged roles only) → Gate
-    Gate PASS → Opus closure (5 Opus agents)
-    Gate FAIL → R4: Codex escalation (failing roles only, higher reasoning)
-               → R3' re-validation → re-evaluate gate (max 2 cycles)
-```
+Each role is a Claude Code agent type (`verify-mechanical`, `verify-adversarial`, `verify-completeness`, `verify-dependency`, `verify-cold_reader`, `verify-fidelity`) installed to `.claude/agents/`.
 
 The `setup-codex.sh` / `setup-codex.ps1` scripts handle Codex CLI probe, install, and auth verification during installation. Codex is optional -- the system degrades gracefully to Sonnet-only when unavailable.
 
@@ -277,7 +272,7 @@ cc-sentinel/
   modules/
     core/                # Required -- hooks, templates, /cold, /cleanup, /status
     context-awareness/   # Status bar meter, graduated warnings
-    verification/        # Multi-model squad (Sonnet + Codex interleaved), /verify, /grill
+    verification/        # Multi-model squad (6 roles, Sonnet + Codex rounds), /verify, /grill
     commit-enforcement/  # safe-commit, auto-format, channel routing
     sprint-pipeline/     # /1-/5 workflow, /spawn multi-session
     governance-protection/ # file-protection, /mistake, /prune-rules
@@ -306,7 +301,7 @@ Claude's self-assessment of its own work is structurally unreliable. Cherny's wo
 
 > "Say 'Grill me on these changes and don't make a PR until I pass your test.'" -- Cherny
 
-**cc-sentinel enforcement:** `stop-task-check.sh` blocks completion claims without verification evidence on disk. Independent verification agents across multiple model architectures (Sonnet + Codex + Opus) audit in interleaved rounds -- architecturally diverse models find different bug classes that no single model catches alone. Per-commit adversarial and cold reader agents check every commit. `/grill` provides iterative adversarial self-challenge. Self-attestation is explicitly rejected -- the stop hook checks for actual output files, not Claude's claim that it verified.
+**cc-sentinel enforcement:** `stop-task-check.sh` blocks completion claims without verification evidence on disk. Independent verification agents across multiple model architectures (Sonnet + Codex) audit in rounds -- architecturally diverse models find different bug classes that no single model catches alone. Per-commit adversarial and cold reader agents check every commit. `/grill` provides iterative adversarial self-challenge. Self-attestation is explicitly rejected -- the stop hook checks for actual output files, not Claude's claim that it verified.
 
 ### Context is infrastructure, not conversation
 
@@ -354,7 +349,7 @@ Every session starts in Plan mode. For complex features, Cherny uses `/feature-d
 | Governance protection | Not mentioned | Protected files list + authorization marker protocol |
 | Cold-start protocol | CLAUDE.md as ground truth | CURRENT_TASK as complete cold-start survival document |
 | Multi-channel coordination | Parallel sessions (independent) | File-signal coordination between orchestrator + executor |
-| Verification depth | 2-layer review (check + challenge) | Interleaved multi-model agents (Sonnet + Codex + Opus closure) + per-commit agents + stop hook gate |
+| Verification depth | 2-layer review (check + challenge) | Six-role multi-model squad (Sonnet + Codex rounds, stop rule) + per-commit agents + stop hook gate |
 | Plan enforcement | Plan mode discipline (manual) | /design forces brainstorm, spec, adversarial review, user gate |
 | Completion loops | ralph-loop plugin (re-feed until done) | Stop hook + verification evidence gate + anti-deferral hook (three independent mechanisms) |
 | Permission model | Pre-approved allow list (manual) | Same + file-protection hook for governance files + authorization marker protocol |
